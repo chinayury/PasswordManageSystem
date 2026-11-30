@@ -40,10 +40,11 @@ def index():
     filter_expiring = (request.args.get("filter_expiring", "") or "") in ("1", "true")
     page = max(1, _int_arg("page", 1))
     per_page = current_app.config["RECORDS_PER_PAGE"]
+    sort = request.args.get("sort", "newest")
 
     rows, total = record_svc.list_records(
         current_user.id, search, field, project_id or None, page, per_page,
-        expiring=filter_expiring)
+        expiring=filter_expiring, sort=sort)
     records = record_svc.mask_record_list(rows)
     pages = max(1, math.ceil(total / per_page))
     all_projects = project_svc.user_projects(current_user.id)
@@ -53,7 +54,7 @@ def index():
         records=records, total=total, page=page, pages=pages,
         search_query=search, filter_field=field,
         all_projects=all_projects, filter_project=project_id,
-        filter_expiring=filter_expiring,
+        filter_expiring=filter_expiring, sort=sort,
     )
 
 

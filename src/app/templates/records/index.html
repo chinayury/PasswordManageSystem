@@ -51,6 +51,13 @@
             <input type="search" id="search" name="search" maxlength="100"
                    placeholder="搜索型号 / IP / 用户名…（空格分隔多个关键词）" value="{{ search_query }}">
         </div>
+        <div class="form-group">
+            <label for="sort">排序方式</label>
+            <select name="sort" id="sort">
+                <option value="newest" {% if sort != 'updated' %}selected{% endif %}>最新添加</option>
+                <option value="updated" {% if sort == 'updated' %}selected{% endif %}>最近修改</option>
+            </select>
+        </div>
         <div class="form-group actions-cell">
             {# v0.1.0 第六轮 FU-05：空 label 占位改为 aria-hidden，
                 不再向读屏软件暴露无意义标签 #}
@@ -63,7 +70,7 @@
                            {% if filter_expiring %}checked{% endif %}>
                     {{ icon('clock') }}到期关注
                 </label>
-                {% if search_query or filter_project or filter_expiring %}
+                {% if search_query or filter_project or filter_expiring or sort == 'updated' %}
                     <a href="{{ url_for('records.index') }}" class="btn btn-ghost btn-sm">重置</a>
                 {% endif %}
             </div>

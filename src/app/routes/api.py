@@ -70,7 +70,8 @@ def list_records():
         per_page = min(per_page, REVEAL_MAX_PER_PAGE)
 
     rows, total = record_svc.list_records(
-        user_id, search, field, project_id, page, per_page)
+        user_id, search, field, project_id, page, per_page,
+        sort=request.args.get("sort", "newest"))
 
     if include_pw:
         # 先按本次实际返回条数扣减额度（不足则整包拒绝，不返回部分明文）

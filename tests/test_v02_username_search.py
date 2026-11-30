@@ -4,13 +4,16 @@
 - 记录搜索：多关键词逐词 AND（任一搜索字段命中）、单关键词保持所选字段、
   % 与 _ 按字面量处理。
 """
+import re
 from datetime import timedelta
+from html import unescape
 
 import pytest
 from cryptography.fernet import Fernet
 
 from app import create_app
 from app.db import get_db, init_db
+from app.services.apikeys import create_key
 from app.services.auth import admin_update_user, register_user
 from app.services.records import list_records
 from app.utils.timefmt import to_db_time, utcnow
@@ -132,3 +135,63 @@ def test_multi_term_and_single_term_search(app):
         # 下划线按字面量匹配（ESCAPE）：db_server_01 命中，dbserver 不命中
         _, total5 = list_records(1, "b_s", field="device_model")
         assert total5 == 1
+
+
+@pytest.fixture()
+def records_owner(app):
+    _insert_user(app, "reader", "reader@example.com")
+    with app.app_context():
+        conn = get_db()
+        owner = conn.execute("SELECT id FROM users WHERE username='reader'").fetchone()["id"]
+        conn.executemany(
+            "INSERT INTO passwords (user_id, device_model, created_at, updated_at, deleted_at)"
+            " VALUES (?, ?, ?, ?, ?)",
+            [
+                (owner, "asset-edited", "2025-01-01", "2025-03-01", None),
+                (owner, "asset-legacy", "2025-02-01", None, None),
+                (owner, "asset-tie", "2025-01-01", "2025-02-01T00:00:00", None),
+                (owner, "asset-undated", None, None, None),
+                (owner, "asset-deleted", "2025-04-01", None, "2025-04-02"),
+            ],
+        )
+        conn.commit()
+    return owner
+
+
+def test_records_api_sort_and_pagination(app, records_owner):
+    with app.app_context():
+        key = create_key(records_owner, "sort test")
+    client = app.test_client()
+
+    def models(**params):
+        response = client.get("/api/v1/records", query_string=params,
+                              headers={"Authorization": f"Bearer {key}"})
+        assert response.status_code == 200
+        data = response.get_json()["data"]
+        assert data["total"] == 4
+        return [item["device_model"] for item in data["items"]]
+
+    newest = ["asset-undated", "asset-tie", "asset-legacy", "asset-edited"]
+    assert models() == newest
+    assert models(sort="unknown") == newest
+    assert models(sort="updated", per_page=2) == ["asset-edited", "asset-tie"]
+    assert models(sort="updated", per_page=2, page=2) == ["asset-legacy", "asset-undated"]
+
+
+def test_records_web_sort_preserves_search_across_pages(app, records_owner):
+    app.config["RECORDS_PER_PAGE"] = 1
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session["_user_id"] = str(records_owner)
+    page = client.get("/", query_string={"search": "asset", "sort": "updated"})
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert '<option value="updated" selected>' in html
+    assert "asset-edited" in html and "asset-tie" not in html
+    next_page = re.search(r'href="([^"]+)" rel="next"', html)
+    assert next_page is not None
+    link = unescape(next_page.group(1))
+    assert "sort=updated" in link and "search=asset" in link
+    second = client.get(link)
+    assert second.status_code == 200
+    assert "asset-tie" in second.get_data(as_text=True)

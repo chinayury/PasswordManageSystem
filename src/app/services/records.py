@@ -23,7 +23,8 @@ RECORD_FIELDS = (
 
 def list_records(user_id: int, search: str = "", field: str = "device_model",
                  project_id: int | None = None, page: int = 1, per_page: int = 20,
-                 include_deleted: bool = False, expiring: bool = False):
+                 include_deleted: bool = False, expiring: bool = False,
+                 sort: str = "newest"):
     """分页查询当前用户的记录。搜索字段走白名单，杜绝对 SQL 的拼接注入。
 
     expiring=True 时仅返回"到期关注"记录：expires_at 已过期或在
@@ -72,10 +73,13 @@ def list_records(user_id: int, search: str = "", field: str = "device_model",
     total = conn.execute(
         "SELECT COUNT(*) AS c FROM passwords p" + cond, params
     ).fetchone()["c"]
+    order_by = "p.id DESC"
+    if sort == "updated":
+        order_by = "COALESCE(julianday(p.updated_at), julianday(p.created_at)) DESC, p.id DESC"
     rows = conn.execute(
         "SELECT p.*, pr.name AS project_name, pr.type AS project_type"
         " FROM passwords p LEFT JOIN projects pr ON p.project_id = pr.id"
-        + cond + " ORDER BY p.id DESC LIMIT ? OFFSET ?",
+        + cond + f" ORDER BY {order_by} LIMIT ? OFFSET ?",
         params + [per_page, (page - 1) * per_page],
     ).fetchall()
     return rows, total
