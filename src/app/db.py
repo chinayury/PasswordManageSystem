@@ -125,35 +125,37 @@ def _columns(conn: sqlite3.Connection, table: str):
     return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
-def init_db(app) -> None:
-    """建库 + 增量迁移 + 初始管理员。可在应用上下文外调用。
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """对给定连接执行幂等建表、增量迁移和索引创建。
 
     执行顺序（关键）：建表 -> 旧库补列迁移 -> 建索引。
     索引必须最后执行：旧库缺失的新列（如 deleted_at）需先由迁移补齐，
     否则 idx_passwords_deleted_at 之类的索引会因列不存在而失败。
+    该函数不创建默认管理员，供启动与恢复上传副本共用。
     """
+    schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
+    with open(schema_path, "r", encoding="utf-8") as f:
+        script = f.read()
+
+    marker = "-- 索引"
+    table_part, _, index_part = script.partition(marker)
+
+    # v0.1.0 第六轮修复 BU-38 · CipherMoth：给库打 application_id
+    # 魔数（SQLite 标准 32 位应用标识，0x50444D31 = "PDM1"），
+    # 误把别处拷来的 SQLite 文件当本系统库打开时可被快速识别。
+    conn.execute("PRAGMA application_id = 0x50444D31")
+    conn.executescript(table_part)
+    run_migrations(conn)
+    conn.executescript(index_part)
+
+
+def init_db(app) -> None:
+    """建库 + 增量迁移 + 初始管理员。可在应用上下文外调用。"""
     import bcrypt
 
     with app.app_context():
         conn = get_db()
-        schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
-        with open(schema_path, "r", encoding="utf-8") as f:
-            script = f.read()
-
-        marker = "-- 索引"
-        table_part, _, index_part = script.partition(marker)
-
-        # v0.1.0 第六轮（借鉴 GB-38 · CipherMoth）：给库打 application_id
-        # 魔数（SQLite 标准 32 位应用标识，0x50444D31 = "PDM1"），
-        # 误把别处拷来的 SQLite 文件当本系统库打开时可被快速识别。
-        conn.execute("PRAGMA application_id = 0x50444D31")
-
-        # 1) 建表（幂等）
-        conn.executescript(table_part)
-        # 2) 旧库增量迁移（补列/密钥摘要化）
-        run_migrations(conn)
-        # 3) 建索引（幂等）
-        conn.executescript(index_part)
+        ensure_schema(conn)
 
         # 首次使用且无任何真实用户时（id=0 为内置 system 账户，不算），
         # 创建默认管理员（admin / admin123）。

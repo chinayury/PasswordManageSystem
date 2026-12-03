@@ -49,8 +49,16 @@ def test_import_rows_preserves_password_verbatim(app):
 
 def _write_db(path, application_id):
     conn = sqlite3.connect(str(path))
-    conn.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, email TEXT, password TEXT)")
-    conn.execute("CREATE TABLE passwords (id INTEGER PRIMARY KEY, user_id INTEGER, device_model TEXT, password TEXT, port TEXT)")
+    conn.execute(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, email TEXT,"
+        " password TEXT, is_admin INTEGER, email_verified INTEGER, created_at TEXT)"
+    )
+    conn.execute(
+        "CREATE TABLE passwords (id INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER,"
+        " device_model TEXT, serial_number TEXT, location TEXT, node_name TEXT,"
+        " ip_address TEXT, username TEXT, password TEXT, port TEXT, access_method TEXT,"
+        " remark1 TEXT, remark2 TEXT, created_at TEXT)"
+    )
     if application_id is not None:
         conn.execute(f"PRAGMA application_id = {application_id}")
     conn.commit()

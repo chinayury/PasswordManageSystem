@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from flask import current_app
 
-from ..db import add_missing_columns
+from ..db import ensure_schema
 from .audit import log_operation
 
 logger = logging.getLogger(__name__)
@@ -20,8 +20,12 @@ _BACKUP_NAME_RE = re.compile(r"^backup_\d{8}_\d{6}\.db$")
 PRE_RESTORE_PREFIX = "pre_restore_"
 # 恢复前必须存在的最小核心列；其余新增列由 restore_backup 的增量迁移补齐。
 _REQUIRED_BACKUP_COLUMNS = {
-    "users": {"id", "username", "email", "password"},
-    "passwords": {"id", "user_id", "device_model", "password", "port"},
+    "users": {"id", "username", "email", "password", "is_admin", "email_verified", "created_at"},
+    "passwords": {
+        "id", "user_id", "project_id", "device_model", "serial_number", "location",
+        "node_name", "ip_address", "username", "password", "port", "access_method",
+        "remark1", "remark2", "created_at",
+    },
 }
 
 
@@ -180,8 +184,9 @@ def _replace_database(uploaded_path: str, db_path: str, attempts: int = 5) -> No
     """把上传的备份原子替换到目标路径。
 
     Windows 专项处理（两层）：
-    1. **跨卷**（BU-01，v0.1.0 第六轮新增）：先把上传文件复制到数据库同目录
-       的 `.restore_staged` 临时文件，再 os.replace——同卷才有原子替换语义。
+    1. **统一暂存**：无论上传文件与数据库是否同卷，都先复制到数据库同目录的
+       `.restore_staged` 临时文件，再 os.replace——既保证原子替换语义，也避免
+       上传源文件被其他进程占用时无法移动。
     2. **目标被占用**（B-02，v0.1.0 第五轮）：先释放本进程连接，再以递增退避
        重试若干次，全部失败才报错。
     另外：任何 OSError 都不再静默 break，WinError 17（跨卷）会转成明确中文提示。
@@ -192,10 +197,9 @@ def _replace_database(uploaded_path: str, db_path: str, attempts: int = 5) -> No
     staged_path = uploaded_path
     staged_by_us = False
     try:
-        if not _same_volume(uploaded_path, db_path):
-            staged_path = _stage_next_to_target(uploaded_path, db_path)
-            staged_by_us = True
-            logger.info("恢复：上传文件与数据库不同卷，已暂存到 %s", staged_path)
+        staged_path = _stage_next_to_target(uploaded_path, db_path)
+        staged_by_us = True
+        logger.info("恢复：上传文件已暂存到数据库同目录 %s", staged_path)
 
         for i in range(max(1, attempts)):
             if i == 0:
@@ -256,7 +260,9 @@ def restore_backup(uploaded_path: str, user_id: int) -> tuple[bool, str]:
         try:
             with closing(sqlite3.connect(uploaded_path)) as staged:
                 staged.row_factory = sqlite3.Row
-                add_missing_columns(staged)
+                # 旧备份可能缺少后续版本新增的表或列；在上传副本上先完成
+                # 完整幂等建表与迁移，确认可恢复后再替换现库。
+                ensure_schema(staged)
                 staged.commit()
         except sqlite3.Error:
             logger.exception("升级备份数据库结构失败")

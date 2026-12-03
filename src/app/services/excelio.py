@@ -34,6 +34,7 @@ _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 # CSV 口令列专用可逆转义标记。仅用于本轮及以后生成的 CSV；旧文件没有
 # 标记时仍按原样导入，避免改变历史导入行为。
 _CSV_PASSWORD_ESCAPE = "__PDM_CSV_ESCAPE__:"
+_CSV_ESCAPE_COLUMN = "__pdm_csv_escape_v1__"
 
 # 模板示例行（第 2 行）：与 IMPORT_COLUMNS 一一对应，仅作格式示范。
 # 口令列留空——模板不应诱导用户把真实口令写进一个会到处流传的文件。
@@ -162,7 +163,10 @@ def read_import_file(file: FileStorage) -> list[dict]:
         raise ValidationError(
             f"单次最多导入 {current_app.config['IMPORT_MAX_ROWS']} 行，"
             "请分批上传")
-    return [_zip_columns(values, decode_csv_password=name.endswith(".csv"))
+    csv_escape = (name.endswith(".csv")
+                  and len(header) > len(expected)
+                  and header[len(expected)] == _CSV_ESCAPE_COLUMN)
+    return [_zip_columns(values, decode_csv_password=csv_escape)
             for values in data_rows]
 
 
@@ -316,10 +320,10 @@ def build_export(user_id: int, fmt: str):
     elif fmt == "csv":
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(list(EXPORT_COLUMNS))
+        writer.writerow(list(EXPORT_COLUMNS) + [_CSV_ESCAPE_COLUMN])
         writer.writerows([
             [_sanitize_csv_password(v) if col == "password" else _sanitize_csv_cell(v)
-             for col, v in zip(EXPORT_COLUMNS, row)]
+             for col, v in zip(EXPORT_COLUMNS, row)] + ["1"]
             for row in data
         ])
         byte_buf = io.BytesIO(buf.getvalue().encode("utf-8-sig"))

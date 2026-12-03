@@ -19,6 +19,7 @@ from app.services.auth import admin_reset_password, admin_update_user
 from app.services.backup import restore_backup, validate_backup_file
 from app.services.excelio import (
     EXPORT_COLUMNS,
+    _CSV_ESCAPE_COLUMN,
     _CSV_PASSWORD_ESCAPE,
     build_export,
     import_rows,
@@ -108,6 +109,8 @@ def test_csv_password_round_trip_is_lossless(app, password):
         stream, _, _ = build_export(1, "csv")
         raw = stream.getvalue().decode("utf-8-sig")
         rows = list(csv.reader(io.StringIO(raw)))
+        assert rows[0][-1] == _CSV_ESCAPE_COLUMN
+        assert rows[1][-1] == "1"
         password_index = EXPORT_COLUMNS.index("password")
         assert rows[1][password_index].startswith(_CSV_PASSWORD_ESCAPE) == (
             password[:1] in ("=", "+", "-", "@", "\t", "\r")
