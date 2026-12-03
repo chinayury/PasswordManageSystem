@@ -245,12 +245,12 @@ def verify_login_code(row, code: str) -> tuple[bool, bool]:
     code = _normalize(code)
     secret = _decrypt_secret(row["totp_secret"])
     if secret is None:
-        # 开关开着但密钥缺失/解不开：宁可拒绝也不能放行
-        logger.error("用户 %s(TOTP) 密钥缺失或解密失败，已拒绝登录", row["id"])
-        return False, False
+        # 动态码密钥不可用时不能放行 TOTP，但仍允许持有一次性恢复码的用户
+        # 完成登录；是否通过最终由恢复码校验决定。
+        logger.error("用户 %s(TOTP) 密钥缺失或解密失败，继续尝试恢复码", row["id"])
 
     conn = get_db()
-    step = _matching_totp_step(secret, code)
+    step = _matching_totp_step(secret, code) if secret else None
     if step is not None:
         updated = conn.execute(
             "UPDATE users SET totp_last_step=?"

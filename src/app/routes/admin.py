@@ -457,8 +457,11 @@ def restore_data():
         tmp_path = os.path.join(tempfile.gettempdir(),
                                 f"pm_restore_{uuid.uuid4().hex}.db")
         file.save(tmp_path)
-        ok, msg = backup_svc.restore_backup(tmp_path, current_user.id)
-        if not ok:
+        try:
+            ok, msg = backup_svc.restore_backup(tmp_path, current_user.id)
+        finally:
+            # 同卷恢复会移动上传文件，跨卷恢复会保留源文件；无论成功或
+            # 失败都清理临时副本，避免明文数据库遗留。
             try:
                 os.remove(tmp_path)
             except OSError:

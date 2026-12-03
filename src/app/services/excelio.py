@@ -31,6 +31,9 @@ EXPORT_COLUMNS = IMPORT_COLUMNS  # 导入导出列完全对称，可往返
 
 # 在 Excel/WPS 中会被解释为公式的首字符（OWASP CSV Injection 标准清单）
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# CSV 口令列专用可逆转义标记。仅用于本轮及以后生成的 CSV；旧文件没有
+# 标记时仍按原样导入，避免改变历史导入行为。
+_CSV_PASSWORD_ESCAPE = "__PDM_CSV_ESCAPE__:"
 
 # 模板示例行（第 2 行）：与 IMPORT_COLUMNS 一一对应，仅作格式示范。
 # 口令列留空——模板不应诱导用户把真实口令写进一个会到处流传的文件。
@@ -75,10 +78,18 @@ def build_import_template() -> bytes:
 
 
 def _sanitize_csv_cell(value) -> str:
-    """CSV 单元格公式注入防护：危险首字符前加单引号强制按文本解释。"""
+    """CSV 普通单元格公式注入防护：危险首字符前加单引号强制按文本解释。"""
     s = "" if value is None else str(value)
     if s[:1] in _FORMULA_PREFIXES:
         return "'" + s
+    return s
+
+
+def _sanitize_csv_password(value) -> str:
+    """口令列使用可逆标记，兼顾公式注入防护与导出后再导入逐字一致。"""
+    s = "" if value is None else str(value)
+    if s[:1] in _FORMULA_PREFIXES or s.startswith(_CSV_PASSWORD_ESCAPE):
+        return _CSV_PASSWORD_ESCAPE + s
     return s
 
 
@@ -151,10 +162,11 @@ def read_import_file(file: FileStorage) -> list[dict]:
         raise ValidationError(
             f"单次最多导入 {current_app.config['IMPORT_MAX_ROWS']} 行，"
             "请分批上传")
-    return [_zip_columns(values) for values in data_rows]
+    return [_zip_columns(values, decode_csv_password=name.endswith(".csv"))
+            for values in data_rows]
 
 
-def _zip_columns(values) -> dict:
+def _zip_columns(values, decode_csv_password: bool = False) -> dict:
     row = {}
     for idx, col in enumerate(IMPORT_COLUMNS):
         if idx < len(values):
@@ -162,7 +174,10 @@ def _zip_columns(values) -> dict:
             # 列也 strip()，首尾空格被静默剥除，导入后与原凭据不一致且
             # 用户无从察觉。其余字段维持剥首尾空白（表格手填常态）。
             if col == "password":
-                row[col] = "" if values[idx] is None else str(values[idx])
+                value = "" if values[idx] is None else str(values[idx])
+                if decode_csv_password and value.startswith(_CSV_PASSWORD_ESCAPE):
+                    value = value[len(_CSV_PASSWORD_ESCAPE):]
+                row[col] = value
             else:
                 row[col] = "" if values[idx] is None else str(values[idx]).strip()
         else:
@@ -302,7 +317,11 @@ def build_export(user_id: int, fmt: str):
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(list(EXPORT_COLUMNS))
-        writer.writerows([[_sanitize_csv_cell(v) for v in row] for row in data])
+        writer.writerows([
+            [_sanitize_csv_password(v) if col == "password" else _sanitize_csv_cell(v)
+             for col, v in zip(EXPORT_COLUMNS, row)]
+            for row in data
+        ])
         byte_buf = io.BytesIO(buf.getvalue().encode("utf-8-sig"))
         byte_buf.seek(0)
         buf = byte_buf

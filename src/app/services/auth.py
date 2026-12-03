@@ -632,6 +632,9 @@ def admin_update_user(admin_id: int, target_id: int, username: str, email: str,
             (username, email, _hash_password(new_password),
              _push_history(cur, cur["password"]), target_id),
         )
+        # 管理员代设口令同样属于改密：Bearer API Key 不依赖 Cookie，
+        # 必须在本事务内一并吊销，避免旧密钥继续可用。
+        conn.execute("DELETE FROM api_keys WHERE user_id=?", (target_id,))
     else:
         conn.execute(
             "UPDATE users SET username=?, email=? WHERE id=?",
@@ -663,6 +666,8 @@ def admin_reset_password(admin_id: int, target_id: int) -> tuple[bool, str, str]
         " session_epoch = COALESCE(session_epoch, 0) + 1 WHERE id=?",
         (_hash_password(temp), _push_history(cur, cur["password"]), target_id),
     )
+    # 与用户主动改密保持一致：重置口令后立即吊销全部 API Key。
+    conn.execute("DELETE FROM api_keys WHERE user_id=?", (target_id,))
     conn.commit()
     log_operation(admin_id, "reset_password", "user", target_id,
                   f"管理员重置口令 (一次性临时口令): {cur['username']}")
