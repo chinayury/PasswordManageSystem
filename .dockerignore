@@ -11,8 +11,6 @@ env
 .git
 .github
 .gitignore
-.gitlab
-.gitlab-ci.yml
 .mimosa
 docs
 tests
