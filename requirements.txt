@@ -9,7 +9,7 @@ Werkzeug==3.1.9
 # 安全
 bcrypt==5.1.0
 defusedxml==0.7.1  # openpyxl 解析上传 xlsx 时的 XML 实体扩张(billion laughs)防护，装后自动生效
-cryptography==51.0.0
+cryptography==51.0.1
 pyotp==2.12.4
 
 # Excel 导入导出（轻量直读写，替代旧版 pandas 重依赖）

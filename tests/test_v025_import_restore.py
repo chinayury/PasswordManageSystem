@@ -57,7 +57,7 @@ def _write_db(path, application_id):
         "CREATE TABLE passwords (id INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER,"
         " device_model TEXT, serial_number TEXT, location TEXT, node_name TEXT,"
         " ip_address TEXT, username TEXT, password TEXT, port TEXT, access_method TEXT,"
-        " remark1 TEXT, remark2 TEXT, created_at TEXT)"
+        " remark1 TEXT, remark2 TEXT, file1_path TEXT, file2_path TEXT, created_at TEXT)"
     )
     if application_id is not None:
         conn.execute(f"PRAGMA application_id = {application_id}")

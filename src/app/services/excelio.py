@@ -166,6 +166,16 @@ def read_import_file(file: FileStorage) -> list[dict]:
     csv_escape = (name.endswith(".csv")
                   and len(header) > len(expected)
                   and header[len(expected)] == _CSV_ESCAPE_COLUMN)
+    if name.endswith(".csv") and not csv_escape:
+        password_index = IMPORT_COLUMNS.index("password")
+        for values in data_rows:
+            value = "" if password_index >= len(values) or values[password_index] is None else str(values[password_index])
+            if value.startswith(_CSV_PASSWORD_ESCAPE):
+                remainder = value[len(_CSV_PASSWORD_ESCAPE):]
+                if remainder.startswith(_CSV_PASSWORD_ESCAPE) or remainder[:1] in _FORMULA_PREFIXES:
+                    raise ValidationError(
+                        "检测到旧版 CSV 口令转义标记，无法确认其原始值；"
+                        "请使用当前版本重新导出，或人工核对后移除该标记再导入")
     return [_zip_columns(values, decode_csv_password=csv_escape)
             for values in data_rows]
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "app"
-version = "0.3.3"
+version = "0.3.4"
 description = "密码管理系统 PasswordManageSystem (PDM)：团队密码管理 Web 系统"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -26,7 +26,7 @@ dependencies = [
     "Werkzeug==3.1.9",
     "bcrypt==5.1.0",
     "defusedxml==0.7.1",
-    "cryptography==51.0.0",
+    "cryptography==51.0.1",
     "pyotp==2.12.4",
     "openpyxl==3.1.5",
     "python-dotenv==1.2.4",
