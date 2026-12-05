@@ -32,6 +32,28 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Verify release version
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+              raise SystemExit(f"invalid release tag: {tag}")
+          expected = tag[1:]
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          source = Path("src/app/version.py").read_text(encoding="utf-8")
+          match = re.search(r'__version__\s*=\s*"([^"]+)"', source)
+          if project["project"]["version"] != expected or not match or match.group(1) != expected:
+              raise SystemExit(f"release version mismatch: tag={tag}, project={project['project']['version']}")
+          print(f"release version verified: {expected}")
+          PY
+
       - name: Build wheel and sdist
         run: |
           python -m pip install --upgrade pip build
@@ -55,6 +77,11 @@ jobs:
           print(f"{whl}: {len(names)} entries")
           PY
 
+      - name: Generate checksums
+        run: |
+          cd dist
+          sha256sum app-* > SHA256SUMS
+
       - name: Upload distributions
         uses: actions/upload-artifact@v4
         with:
@@ -65,6 +92,8 @@ jobs:
   docker:
     name: Publish GHCR image
     runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,6 +111,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
+        id: publish
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -98,7 +128,7 @@ jobs:
 
   release:
     name: Create GitHub Release
-    needs: build
+    needs: [build, docker]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -111,6 +141,11 @@ jobs:
         with:
           name: dist
           path: dist
+
+      - name: Record image digest
+        run: |
+          test -n "${{ needs.docker.outputs.digest }}"
+          printf 'ghcr.io/%s@%s\n' "${GITHUB_REPOSITORY,,}" "${{ needs.docker.outputs.digest }}" > dist/image-digest.txt
 
       - name: Create or update release
         env:

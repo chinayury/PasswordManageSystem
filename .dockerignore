@@ -32,6 +32,9 @@ output
 *.db
 *.db-wal
 *.db-shm
+*.db.*
+*.restore_staged*
+*.restore_lock
 *.log
 build
 dist

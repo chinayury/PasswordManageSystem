@@ -459,13 +459,16 @@ def restore_data():
         try:
             file.save(tmp_path)
             ok, msg = backup_svc.restore_backup(tmp_path, current_user.id)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("恢复上传或替换数据库失败")
+            ok, msg = False, f"恢复失败：无法读取上传文件或替换数据库（{exc}）"
         finally:
             # 同卷恢复会移动上传文件，跨卷恢复会保留源文件；无论成功或
             # 失败都清理临时副本，避免明文数据库遗留。
             try:
                 os.remove(tmp_path)
             except OSError:
-                pass
+                logger.warning("清理恢复临时文件失败: %s", tmp_path, exc_info=True)
         flash(msg, "success" if ok else "danger")
         if ok:
             flash("强烈建议立即重启服务使恢复完全生效", "warning")

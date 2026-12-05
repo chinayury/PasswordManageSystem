@@ -4,8 +4,10 @@ import os
 import re
 import shutil
 import sqlite3
+import tempfile
 import threading
-from contextlib import closing
+import time
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
 from flask import current_app
@@ -18,6 +20,51 @@ logger = logging.getLogger(__name__)
 _restore_lock = threading.Lock()
 _BACKUP_NAME_RE = re.compile(r"^backup_\d{8}_\d{6}\.db$")
 PRE_RESTORE_PREFIX = "pre_restore_"
+
+
+@contextmanager
+def _interprocess_restore_lock(db_path: str):
+    """跨进程恢复锁，避免多 worker 同时快照、检查点和替换数据库。"""
+    lock_path = db_path + ".restore_lock"
+    with open(lock_path, "a+b") as handle:
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b"\0")
+            handle.flush()
+        if os.name == "nt":
+            import msvcrt
+
+            deadline = time.monotonic() + 15
+            while True:
+                try:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("等待数据库恢复锁超时")
+                    time.sleep(0.1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                logger.debug("释放数据库恢复锁失败: %s", lock_path, exc_info=True)
+
+
 # 恢复前必须存在的最小核心列；其余新增列由 restore_backup 的增量迁移补齐。
 _REQUIRED_BACKUP_COLUMNS = {
     "users": {"id", "username", "email", "password", "is_admin", "email_verified", "created_at"},
@@ -167,16 +214,24 @@ def _same_volume(path_a: str, path_b: str) -> bool:
 
 
 def _stage_next_to_target(src: str, db_path: str) -> str:
-    """把上传的备份暂存到目标数据库**同目录**，保证 os.replace 原子语义。
+    """把上传的备份暂存到目标数据库同目录的唯一文件，保证原子替换。
 
-    v0.1.0 第六轮修复 BU-01：此前直接把上传文件（落在 %TEMP%）os.replace
-    到数据库路径，Windows 下二者常不在同一卷（项目在 D:\，%TEMP% 在 C:\），
-    os.replace 抛 OSError(WinError 17)「系统无法将文件移到不同的磁盘驱动器」，
-    而旧代码对非 PermissionError 的 OSError 直接 break 放弃重试——
-    恢复功能在该类部署下 100% 不可用。
+    使用唯一文件名避免并发恢复互相覆盖；复制失败时清理可能已写入的部分
+    文件，防止明文数据库遗留在构建上下文或交付包中。
     """
-    staged = db_path + ".restore_staged"
-    shutil.copy2(src, staged)
+    fd, staged = tempfile.mkstemp(
+        prefix=".restore_staged_", suffix=".db",
+        dir=os.path.dirname(db_path) or ".",
+    )
+    os.close(fd)
+    try:
+        shutil.copy2(src, staged)
+    except Exception:
+        try:
+            os.remove(staged)
+        except OSError:
+            logger.debug("清理恢复暂存文件失败: %s", staged, exc_info=True)
+        raise
     return staged
 
 
@@ -252,7 +307,8 @@ def _snapshot_current_database(db_path: str, dest: str) -> None:
 
 def restore_backup(uploaded_path: str, user_id: int) -> tuple[bool, str]:
     """校验 -> 现库另存预恢复副本 -> 原子替换。全程持锁防并发。"""
-    with _restore_lock:
+    db_path = current_app.config["DATABASE"]
+    with _restore_lock, _interprocess_restore_lock(db_path):
         ok, msg = validate_backup_file(uploaded_path)
         if not ok:
             return False, msg
@@ -267,7 +323,6 @@ def restore_backup(uploaded_path: str, user_id: int) -> tuple[bool, str]:
         except sqlite3.Error:
             logger.exception("升级备份数据库结构失败")
             return False, "恢复失败：无法升级备份数据库结构"
-        db_path = current_app.config["DATABASE"]
         os.makedirs(_backup_folder(), exist_ok=True)
         pre = os.path.join(
             _backup_folder(),

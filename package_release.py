@@ -28,7 +28,10 @@ EXCLUDE_FILES = {
     ".env", "password_manager.db", "password_manager.db-wal",
     "password_manager.db-shm", ".DS_Store", "Thumbs.db",
 }
-EXCLUDE_SUFFIX = (".pyc", ".log", ".pyd", ".zip", ".db", ".db-wal", ".db-shm")
+EXCLUDE_SUFFIX = (
+    ".pyc", ".log", ".pyd", ".zip", ".db", ".db-wal", ".db-shm",
+    ".restore_staged", ".restore_lock",
+)
 
 # 文件级精确排除：PyInstaller 构建配置按惯例不入交付包（源码运行/Docker 不依赖）
 EXCLUDE_EXACT = {"password_manager.spec"}
@@ -70,7 +73,9 @@ def main() -> int:
     with zipfile.ZipFile(OUT_PATH) as zf:
         names = zf.namelist()
     leaked = [n for n in names
-              if n.endswith((".env", ".db", ".db-wal", ".db-shm", ".log", ".pyc"))
+              if n.endswith((".env", ".db", ".db-wal", ".db-shm", ".log", ".pyc",
+                             ".restore_staged", ".restore_lock"))
+              or ".restore_staged_" in n
               or n.endswith("__pycache__")]
     if leaked:
         print("[FAIL] 包内发现敏感/临时文件：")

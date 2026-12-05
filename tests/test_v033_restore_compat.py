@@ -113,14 +113,16 @@ def test_restore_route_cleans_partial_file_when_save_fails(app, tmp_path, monkey
         raise OSError("simulated disk full")
 
     monkeypatch.setattr(FileStorage, "save", failing_save)
-    with pytest.raises(OSError):
-        client.post(
-            "/restore",
-            data={
-                "confirm": "RESTORE",
-                "backup_file": (io.BytesIO(b"temporary"), "backup.db"),
-            },
-        )
+    response = client.post(
+        "/restore",
+        data={
+            "confirm": "RESTORE",
+            "backup_file": (io.BytesIO(b"temporary"), "backup.db"),
+        },
+    )
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert any("恢复失败" in message for _, message in session["_flashes"])
     assert list(tmp_path.glob("pm_restore_*.db")) == []
 
 
@@ -132,12 +134,14 @@ def test_restore_route_cleans_file_when_restore_raises(app, tmp_path, monkeypatc
         raise OSError("simulated restore failure")
 
     monkeypatch.setattr(admin_routes.backup_svc, "restore_backup", failing_restore)
-    with pytest.raises(OSError):
-        client.post(
-            "/restore",
-            data={
-                "confirm": "RESTORE",
-                "backup_file": (io.BytesIO(b"temporary"), "backup.db"),
-            },
-        )
+    response = client.post(
+        "/restore",
+        data={
+            "confirm": "RESTORE",
+            "backup_file": (io.BytesIO(b"temporary"), "backup.db"),
+        },
+    )
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert any("恢复失败" in message for _, message in session["_flashes"])
     assert list(tmp_path.glob("pm_restore_*.db")) == []

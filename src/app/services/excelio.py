@@ -158,6 +158,23 @@ def read_import_file(file: FileStorage) -> list[dict]:
             "表头与标准模板不一致（应依次为 " + ", ".join(IMPORT_COLUMNS[:3])
             + " ... 共 12 列），请先下载页面提供的标准模板填写")
 
+    extra_headers = header[len(expected):]
+    if name.endswith(".csv"):
+        allowed_extra = (
+            not extra_headers
+            or all(h == "" for h in extra_headers)
+            or (extra_headers[0] == _CSV_ESCAPE_COLUMN
+                and all(h == "" for h in extra_headers[1:]))
+        )
+        if not allowed_extra:
+            raise ValidationError(
+                "存在不支持的列：" + ", ".join(h for h in extra_headers if h)
+                + "；为避免凭据数据被静默丢弃，请仅保留标准 12 列和 CSV 格式标记列")
+    elif any(extra_headers):
+        raise ValidationError(
+            "存在不支持的列：" + ", ".join(h for h in extra_headers if h)
+            + "；为避免凭据数据被静默丢弃，请仅保留标准 12 列")
+
     data_rows = raw_rows[1:]
     if len(data_rows) > current_app.config["IMPORT_MAX_ROWS"]:
         raise ValidationError(
