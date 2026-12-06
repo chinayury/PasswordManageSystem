@@ -91,6 +91,7 @@ jobs:
 
   docker:
     name: Publish GHCR image
+    needs: build
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.publish.outputs.digest }}

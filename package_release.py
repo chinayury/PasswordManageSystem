@@ -43,6 +43,12 @@ def should_exclude(rel_path: str) -> bool:
         if part in EXCLUDE_DIRS:
             return True
     name = parts[-1]
+    if name == ".env.example":
+        return False
+    if name == ".env" or name.startswith(".env."):
+        return True
+    if name.endswith((".key", ".pem")) or ".db-" in name:
+        return True
     if name in EXCLUDE_FILES or name in EXCLUDE_EXACT:
         return True
     if name.endswith(EXCLUDE_SUFFIX):
@@ -74,13 +80,17 @@ def main() -> int:
         names = zf.namelist()
     leaked = [n for n in names
               if n.endswith((".env", ".db", ".db-wal", ".db-shm", ".log", ".pyc",
-                             ".restore_staged", ".restore_lock"))
+                             ".key", ".pem", ".restore_staged", ".restore_lock"))
+              or (os.path.basename(n).startswith(".env.")
+                  and os.path.basename(n) != ".env.example")
+              or ".db-" in n
               or ".restore_staged_" in n
               or n.endswith("__pycache__")]
     if leaked:
         print("[FAIL] 包内发现敏感/临时文件：")
         for n in leaked[:20]:
             print("   ", n)
+        os.remove(OUT_PATH)
         return 1
     print("[OK] 敏感文件零泄露（.env / 数据库 / 日志 / __pycache__ 均不在包内）")
     return 0

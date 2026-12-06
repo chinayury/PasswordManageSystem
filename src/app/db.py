@@ -9,12 +9,151 @@
 import logging
 import os
 import sqlite3
+import threading
+import time
+from contextlib import contextmanager
 
 from flask import current_app, g
 
 logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1  # v0.1.0 结构基线
+_DB_LOCK_BYPASS = threading.local()
+_DB_LOCK_TIMEOUT = 15
+_DB_GATES = {}
+_DB_GATES_GUARD = threading.Lock()
+
+
+def _db_gate(db_path: str):
+    with _DB_GATES_GUARD:
+        return _DB_GATES.setdefault(db_path, {
+            "condition": threading.Condition(),
+            "readers": 0,
+            "writer": False,
+            "shared_handle": None,
+        })
+
+
+def _open_db_lock(db_path: str):
+    path = db_path + ".restore_lock"
+    handle = open(path, "a+b")
+    handle.seek(0, os.SEEK_END)
+    if handle.tell() == 0:
+        handle.write(b"\0")
+        handle.flush()
+    return handle
+
+
+def _acquire_db_lock(handle, exclusive: bool) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        mode = msvcrt.LK_NBLCK if exclusive else msvcrt.LK_NBRLCK
+        deadline = time.monotonic() + _DB_LOCK_TIMEOUT
+        while True:
+            try:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), mode, 1)
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("等待数据库访问锁超时")
+                time.sleep(0.1)
+    else:
+        import fcntl
+
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        deadline = time.monotonic() + _DB_LOCK_TIMEOUT
+        while True:
+            try:
+                fcntl.flock(handle.fileno(), mode | fcntl.LOCK_NB)
+                return
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("等待数据库访问锁超时")
+                time.sleep(0.1)
+
+
+def _release_db_lock(handle) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        logger.debug("释放数据库访问锁失败", exc_info=True)
+
+
+def _acquire_db_reader(db_path: str) -> None:
+    gate = _db_gate(db_path)
+    with gate["condition"]:
+        while gate["writer"]:
+            gate["condition"].wait()
+        if gate["readers"] == 0:
+            handle = _open_db_lock(db_path)
+            try:
+                _acquire_db_lock(handle, exclusive=False)
+            except Exception:
+                handle.close()
+                raise
+            gate["shared_handle"] = handle
+        gate["readers"] += 1
+
+
+def _release_db_reader(db_path: str) -> None:
+    gate = _db_gate(db_path)
+    with gate["condition"]:
+        if gate["readers"] <= 0:
+            return
+        gate["readers"] -= 1
+        if gate["readers"] == 0 and gate["shared_handle"] is not None:
+            _release_db_lock(gate["shared_handle"])
+            gate["shared_handle"].close()
+            gate["shared_handle"] = None
+        gate["condition"].notify_all()
+
+
+@contextmanager
+def exclusive_db_lock(db_path: str):
+    """恢复时获取排他锁；普通数据库连接在此期间无法进入。"""
+    gate = _db_gate(db_path)
+    with gate["condition"]:
+        while gate["writer"]:
+            gate["condition"].wait()
+        gate["writer"] = True
+        while gate["readers"]:
+            gate["condition"].wait()
+    handle = None
+    try:
+        handle = _open_db_lock(db_path)
+        _acquire_db_lock(handle, exclusive=True)
+        try:
+            yield
+        finally:
+            _release_db_lock(handle)
+    finally:
+        if handle is not None:
+            handle.close()
+        with gate["condition"]:
+            gate["writer"] = False
+            gate["condition"].notify_all()
+
+
+@contextmanager
+def bypass_db_lock():
+    """允许恢复线程在排他锁内访问新库；仅当前线程生效。"""
+    previous = getattr(_DB_LOCK_BYPASS, "active", False)
+    _DB_LOCK_BYPASS.active = True
+    try:
+        yield
+    finally:
+        _DB_LOCK_BYPASS.active = previous
+
 
 # 旧库迁移：表 -> 需要补齐的列定义（列已存在则自动跳过）
 _COLUMN_MIGRATIONS = {
@@ -55,29 +194,42 @@ _COLUMN_MIGRATIONS = {
 def get_db() -> sqlite3.Connection:
     """获取当前应用上下文的数据库连接（懒加载，单例）。"""
     if "db" not in g:
-        conn = sqlite3.connect(
-            current_app.config["DATABASE"],
-            check_same_thread=False,
-            timeout=10,
-        )
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 10000")
-        conn.execute("PRAGMA journal_mode = WAL")
-        # WAL 模式标配 synchronous=NORMAL：事务提交不再逐次 fsync WAL，
-        # 吞吐显著提升；断电最多丢最后一次提交，数据库不会损坏
-        conn.execute("PRAGMA synchronous = NORMAL")
+        lock_acquired = False
+        if not getattr(_DB_LOCK_BYPASS, "active", False):
+            _acquire_db_reader(current_app.config["DATABASE"])
+            lock_acquired = True
+        try:
+            conn = sqlite3.connect(
+                current_app.config["DATABASE"],
+                check_same_thread=False,
+                timeout=10,
+            )
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("PRAGMA busy_timeout = 10000")
+            conn.execute("PRAGMA journal_mode = WAL")
+            # WAL 模式标配 synchronous=NORMAL：事务提交不再逐次 fsync WAL，
+            # 断电最多丢最后一次提交，吞吐显著提升
+            conn.execute("PRAGMA synchronous = NORMAL")
+        except Exception:
+            if lock_acquired:
+                _release_db_reader(current_app.config["DATABASE"])
+            raise
         g.db = conn
+        g.db_lock_acquired = lock_acquired
     return g.db
 
 
 def close_db(_exc=None) -> None:
     conn = g.pop("db", None)
+    lock_acquired = g.pop("db_lock_acquired", False)
     if conn is not None:
         try:
             conn.close()
         except sqlite3.Error:  # noqa: BLE001 关闭失败不应掩盖原始异常
             logger.debug("关闭数据库连接时出现非致命错误", exc_info=True)
+    if lock_acquired:
+        _release_db_reader(current_app.config["DATABASE"])
 
 
 def release_app_connections() -> int:
@@ -93,15 +245,9 @@ def release_app_connections() -> int:
 
     if not has_app_context():
         return 0
-    conn = g.pop("db", None)
-    if conn is None:
-        return 0
-    try:
-        conn.close()
-        return 1
-    except sqlite3.Error:  # noqa: BLE001 关闭失败不应阻断恢复流程
-        logger.debug("释放数据库连接时出现非致命错误", exc_info=True)
-        return 0
+    had_connection = "db" in g
+    close_db()
+    return 1 if had_connection else 0
 
 
 def init_app(app) -> None:

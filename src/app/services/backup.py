@@ -6,13 +6,12 @@ import shutil
 import sqlite3
 import tempfile
 import threading
-import time
-from contextlib import closing, contextmanager
+from contextlib import closing
 from datetime import datetime, timezone
 
 from flask import current_app
 
-from ..db import ensure_schema
+from ..db import bypass_db_lock, ensure_schema, exclusive_db_lock
 from .audit import log_operation
 
 logger = logging.getLogger(__name__)
@@ -20,49 +19,6 @@ logger = logging.getLogger(__name__)
 _restore_lock = threading.Lock()
 _BACKUP_NAME_RE = re.compile(r"^backup_\d{8}_\d{6}\.db$")
 PRE_RESTORE_PREFIX = "pre_restore_"
-
-
-@contextmanager
-def _interprocess_restore_lock(db_path: str):
-    """跨进程恢复锁，避免多 worker 同时快照、检查点和替换数据库。"""
-    lock_path = db_path + ".restore_lock"
-    with open(lock_path, "a+b") as handle:
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
-        if os.name == "nt":
-            import msvcrt
-
-            deadline = time.monotonic() + 15
-            while True:
-                try:
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("等待数据库恢复锁超时")
-                    time.sleep(0.1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    handle.seek(0)
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            except OSError:
-                logger.debug("释放数据库恢复锁失败: %s", lock_path, exc_info=True)
 
 
 # 恢复前必须存在的最小核心列；其余新增列由 restore_backup 的增量迁移补齐。
@@ -308,7 +264,8 @@ def _snapshot_current_database(db_path: str, dest: str) -> None:
 def restore_backup(uploaded_path: str, user_id: int) -> tuple[bool, str]:
     """校验 -> 现库另存预恢复副本 -> 原子替换。全程持锁防并发。"""
     db_path = current_app.config["DATABASE"]
-    with _restore_lock, _interprocess_restore_lock(db_path):
+    _release_app_connections()
+    with _restore_lock, exclusive_db_lock(db_path), bypass_db_lock():
         ok, msg = validate_backup_file(uploaded_path)
         if not ok:
             return False, msg

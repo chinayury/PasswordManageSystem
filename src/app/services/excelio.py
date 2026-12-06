@@ -183,6 +183,12 @@ def read_import_file(file: FileStorage) -> list[dict]:
     csv_escape = (name.endswith(".csv")
                   and len(header) > len(expected)
                   and header[len(expected)] == _CSV_ESCAPE_COLUMN)
+    allowed_width = len(expected) + (1 if csv_escape else 0)
+    for line_no, values in enumerate(data_rows, start=2):
+        if len(values) > allowed_width and any(
+                value is not None and str(value) != "" for value in values[allowed_width:]):
+            raise ValidationError(
+                f"第 {line_no} 行存在标准列之外的非空数据，已被拒绝以避免凭据丢失")
     if name.endswith(".csv") and not csv_escape:
         password_index = IMPORT_COLUMNS.index("password")
         for values in data_rows:
