@@ -89,11 +89,19 @@ def _release_db_lock(handle) -> None:
         logger.debug("释放数据库访问锁失败", exc_info=True)
 
 
+def _wait_for_gate(condition, predicate, timeout: float = _DB_LOCK_TIMEOUT) -> None:
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("等待数据库访问锁超时")
+        condition.wait(remaining)
+
+
 def _acquire_db_reader(db_path: str) -> None:
     gate = _db_gate(db_path)
     with gate["condition"]:
-        while gate["writer"]:
-            gate["condition"].wait()
+        _wait_for_gate(gate["condition"], lambda: not gate["writer"])
         if gate["readers"] == 0:
             handle = _open_db_lock(db_path)
             try:
@@ -123,11 +131,14 @@ def exclusive_db_lock(db_path: str):
     """恢复时获取排他锁；普通数据库连接在此期间无法进入。"""
     gate = _db_gate(db_path)
     with gate["condition"]:
-        while gate["writer"]:
-            gate["condition"].wait()
+        _wait_for_gate(gate["condition"], lambda: not gate["writer"])
         gate["writer"] = True
-        while gate["readers"]:
-            gate["condition"].wait()
+        try:
+            _wait_for_gate(gate["condition"], lambda: gate["readers"] == 0)
+        except Exception:
+            gate["writer"] = False
+            gate["condition"].notify_all()
+            raise
     handle = None
     try:
         handle = _open_db_lock(db_path)

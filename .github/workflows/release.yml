@@ -89,9 +89,73 @@ jobs:
           path: dist/
           retention-days: 1
 
+  test:
+    name: Regression tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install test dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run regression tests
+        run: python -m pytest tests/ -q
+
+  image-smoke:
+    name: Container smoke
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Build smoke image
+        run: docker build -t pdm:release-smoke .
+
+      - name: Run container smoke
+        run: |
+          docker run -d --name pdm-release-smoke -p 18083:6082 pdm:release-smoke
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18083/healthz -o healthz.json; then
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ok" != "1" ]; then
+            docker logs --tail 80 pdm-release-smoke
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          import tomllib
+          from pathlib import Path
+
+          expected = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          data = json.loads(Path("healthz.json").read_text(encoding="utf-8"))
+          assert data.get("success") is True and data.get("status") == "ok", data
+          assert data.get("version") == expected, data
+          print(f"container health verified: {expected}")
+          PY
+          login=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18083/login)
+          test "$login" = "200"
+
+      - name: Cleanup smoke container
+        if: always()
+        run: docker rm -f pdm-release-smoke || true
+
   docker:
     name: Publish GHCR image
-    needs: build
+    needs: [build, image-smoke]
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.publish.outputs.digest }}

@@ -37,21 +37,31 @@ EXCLUDE_SUFFIX = (
 EXCLUDE_EXACT = {"password_manager.spec"}
 
 
+def _is_sensitive_name(name: str) -> bool:
+    lower = name.lower()
+    if lower == ".env.example":
+        return False
+    if lower == ".env" or lower.startswith(".env."):
+        return True
+    if lower.endswith((
+        ".db", ".log", ".pyc", ".key", ".pem", ".restore_staged",
+        ".restore_lock", "-wal", "-shm", "-journal",
+    )):
+        return True
+    return ".db-" in lower or ".sqlite-" in lower or ".restore_staged_" in lower
+
+
 def should_exclude(rel_path: str) -> bool:
     parts = rel_path.replace("\\", "/").split("/")
     for part in parts:
         if part in EXCLUDE_DIRS:
             return True
     name = parts[-1]
-    if name == ".env.example":
-        return False
-    if name == ".env" or name.startswith(".env."):
-        return True
-    if name.endswith((".key", ".pem")) or ".db-" in name:
+    if _is_sensitive_name(name):
         return True
     if name in EXCLUDE_FILES or name in EXCLUDE_EXACT:
         return True
-    if name.endswith(EXCLUDE_SUFFIX):
+    if name.lower().endswith(EXCLUDE_SUFFIX):
         return True
     return False
 
@@ -79,12 +89,7 @@ def main() -> int:
     with zipfile.ZipFile(OUT_PATH) as zf:
         names = zf.namelist()
     leaked = [n for n in names
-              if n.endswith((".env", ".db", ".db-wal", ".db-shm", ".log", ".pyc",
-                             ".key", ".pem", ".restore_staged", ".restore_lock"))
-              or (os.path.basename(n).startswith(".env.")
-                  and os.path.basename(n) != ".env.example")
-              or ".db-" in n
-              or ".restore_staged_" in n
+              if _is_sensitive_name(os.path.basename(n))
               or n.endswith("__pycache__")]
     if leaked:
         print("[FAIL] 包内发现敏感/临时文件：")

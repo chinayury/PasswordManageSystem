@@ -189,6 +189,11 @@ def read_import_file(file: FileStorage) -> list[dict]:
                 value is not None and str(value) != "" for value in values[allowed_width:]):
             raise ValidationError(
                 f"第 {line_no} 行存在标准列之外的非空数据，已被拒绝以避免凭据丢失")
+        if csv_escape and len(values) > len(expected):
+            marker_value = values[len(expected)]
+            if marker_value is not None and str(marker_value) not in ("", "1"):
+                raise ValidationError(
+                    f"第 {line_no} 行 CSV 格式标记列仅允许空值或 1")
     if name.endswith(".csv") and not csv_escape:
         password_index = IMPORT_COLUMNS.index("password")
         for values in data_rows:
