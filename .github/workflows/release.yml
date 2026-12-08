@@ -201,7 +201,8 @@ jobs:
           docker tag pdm:release-smoke "${IMAGE_NAME}:${RELEASE_TAG}"
           docker push "${IMAGE_NAME}:latest"
           docker push "${IMAGE_NAME}:${RELEASE_TAG}"
-          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "${IMAGE_NAME}:${RELEASE_TAG}")
+          digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE_NAME}:${RELEASE_TAG}" | awk -v prefix="${IMAGE_NAME}@sha256:" 'index($0,prefix)==1 {print; exit}')
+          test -n "$digest"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
   release:
@@ -223,7 +224,7 @@ jobs:
       - name: Record image digest
         run: |
           test -n "${{ needs.docker.outputs.digest }}"
-          printf 'ghcr.io/%s@%s\n' "${GITHUB_REPOSITORY,,}" "${{ needs.docker.outputs.digest }}" > dist/image-digest.txt
+          printf '%s\n' "${{ needs.docker.outputs.digest }}" > dist/image-digest.txt
 
       - name: Create or update release
         env:

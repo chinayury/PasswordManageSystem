@@ -84,6 +84,8 @@ def test_release_workflow_tests_and_publishes_exact_artifacts():
     assert "docker save pdm:release-smoke -o release-image.tar" in workflow
     assert "docker load -i image/release-image.tar" in workflow
     assert 'docker tag pdm:release-smoke "${IMAGE_NAME}:${RELEASE_TAG}"' in workflow
+    assert 'awk -v prefix="${IMAGE_NAME}@sha256:"' in workflow
+    assert "printf '%s\\n' \"${{ needs.docker.outputs.digest }}\" > dist/image-digest.txt" in workflow
 
 
 def test_record_list_search_count_and_export_are_owner_scoped(app):
