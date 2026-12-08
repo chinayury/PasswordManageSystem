@@ -1,6 +1,7 @@
 """v0.3.7 回归：交付包大小写、锁超时、CSV 标记列与发布门禁。"""
 import csv
 import io
+import time
 from pathlib import Path
 
 import pytest
@@ -58,9 +59,11 @@ def test_gate_timeout_releases_writer_state(tmp_path, monkeypatch):
     app.config["DATABASE"] = db_path
     with app.app_context():
         get_db()
+        started = time.monotonic()
         with pytest.raises(TimeoutError):
             with exclusive_db_lock(db_path):
                 pass
+        assert time.monotonic() - started < 2
         close_db()
     with exclusive_db_lock(db_path):
         pass

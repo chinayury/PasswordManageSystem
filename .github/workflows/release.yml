@@ -91,6 +91,7 @@ jobs:
 
   test:
     name: Regression tests
+    needs: build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -102,10 +103,17 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install test dependencies
-        run: python -m pip install -e ".[dev]"
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
 
-      - name: Run regression tests
+      - name: Install built wheel and test dependencies
+        run: |
+          python -m pip install dist/*.whl pytest==9.2.0
+
+      - name: Run regression tests against installed wheel
         run: python -m pytest tests/ -q
 
   image-smoke:
@@ -149,6 +157,16 @@ jobs:
           login=$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18083/login)
           test "$login" = "200"
 
+      - name: Save smoked image
+        run: docker save pdm:release-smoke -o release-image.tar
+
+      - name: Upload smoked image
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-image
+          path: release-image.tar
+          retention-days: 1
+
       - name: Cleanup smoke container
         if: always()
         run: docker rm -f pdm-release-smoke || true
@@ -160,14 +178,8 @@ jobs:
     outputs:
       digest: ${{ steps.publish.outputs.digest }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref_name }}
-
       - name: Compute lowercase image name
         run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
         with:
@@ -175,21 +187,22 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
-        id: publish
-        uses: docker/build-push-action@v6
+      - name: Download smoked image
+        uses: actions/download-artifact@v4
         with:
-          context: .
-          push: true
-          provenance: false
-          sbom: false
-          tags: |
-            ${{ env.IMAGE_NAME }}:latest
-            ${{ env.IMAGE_NAME }}:${{ env.RELEASE_TAG }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.version=${{ env.RELEASE_TAG }}
-            org.opencontainers.image.licenses=AGPL-3.0-or-later
+          name: release-image
+          path: image
+
+      - name: Load and publish exact smoked image
+        id: publish
+        run: |
+          docker load -i image/release-image.tar
+          docker tag pdm:release-smoke "${IMAGE_NAME}:latest"
+          docker tag pdm:release-smoke "${IMAGE_NAME}:${RELEASE_TAG}"
+          docker push "${IMAGE_NAME}:latest"
+          docker push "${IMAGE_NAME}:${RELEASE_TAG}"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "${IMAGE_NAME}:${RELEASE_TAG}")
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
   release:
     name: Create GitHub Release

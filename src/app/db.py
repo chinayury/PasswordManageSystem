@@ -89,7 +89,8 @@ def _release_db_lock(handle) -> None:
         logger.debug("释放数据库访问锁失败", exc_info=True)
 
 
-def _wait_for_gate(condition, predicate, timeout: float = _DB_LOCK_TIMEOUT) -> None:
+def _wait_for_gate(condition, predicate, timeout: float | None = None) -> None:
+    timeout = _DB_LOCK_TIMEOUT if timeout is None else timeout
     deadline = time.monotonic() + timeout
     while not predicate():
         remaining = deadline - time.monotonic()

@@ -6,7 +6,7 @@ import shutil
 import sqlite3
 import tempfile
 import threading
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
 from flask import current_app
@@ -17,8 +17,19 @@ from .audit import log_operation
 logger = logging.getLogger(__name__)
 
 _restore_lock = threading.Lock()
+_RESTORE_LOCK_TIMEOUT = 15
 _BACKUP_NAME_RE = re.compile(r"^backup_\d{8}_\d{6}\.db$")
 PRE_RESTORE_PREFIX = "pre_restore_"
+
+
+@contextmanager
+def _timed_restore_lock():
+    if not _restore_lock.acquire(timeout=_RESTORE_LOCK_TIMEOUT):
+        raise TimeoutError("等待另一个恢复任务超时，请稍后重试")
+    try:
+        yield
+    finally:
+        _restore_lock.release()
 
 
 # 恢复前必须存在的最小核心列；其余新增列由 restore_backup 的增量迁移补齐。
@@ -265,7 +276,7 @@ def restore_backup(uploaded_path: str, user_id: int) -> tuple[bool, str]:
     """校验 -> 现库另存预恢复副本 -> 原子替换。全程持锁防并发。"""
     db_path = current_app.config["DATABASE"]
     _release_app_connections()
-    with _restore_lock, exclusive_db_lock(db_path), bypass_db_lock():
+    with _timed_restore_lock(), exclusive_db_lock(db_path), bypass_db_lock():
         ok, msg = validate_backup_file(uploaded_path)
         if not ok:
             return False, msg

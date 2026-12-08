@@ -22,6 +22,7 @@ EXCLUDE_DIRS = {
     "logs", "uploads", "backups", "legacy_v0", "data", ".git", "instance",
     "build", "dist", "_tmp_run", "docs-archive",
 }
+EXCLUDE_DIRS_LOWER = {name.lower() for name in EXCLUDE_DIRS}
 
 # 文件级排除（精确名 / 后缀）
 EXCLUDE_FILES = {
@@ -44,8 +45,8 @@ def _is_sensitive_name(name: str) -> bool:
     if lower == ".env" or lower.startswith(".env."):
         return True
     if lower.endswith((
-        ".db", ".log", ".pyc", ".key", ".pem", ".restore_staged",
-        ".restore_lock", "-wal", "-shm", "-journal",
+        ".env", ".db", ".sqlite", ".sqlite3", ".log", ".pyc", ".key", ".pem",
+        ".restore_staged", ".restore_lock", "-wal", "-shm", "-journal",
     )):
         return True
     return ".db-" in lower or ".sqlite-" in lower or ".restore_staged_" in lower
@@ -54,12 +55,12 @@ def _is_sensitive_name(name: str) -> bool:
 def should_exclude(rel_path: str) -> bool:
     parts = rel_path.replace("\\", "/").split("/")
     for part in parts:
-        if part in EXCLUDE_DIRS:
+        if part.lower() in EXCLUDE_DIRS_LOWER:
             return True
     name = parts[-1]
     if _is_sensitive_name(name):
         return True
-    if name in EXCLUDE_FILES or name in EXCLUDE_EXACT:
+    if name.lower() in {item.lower() for item in EXCLUDE_FILES | EXCLUDE_EXACT}:
         return True
     if name.lower().endswith(EXCLUDE_SUFFIX):
         return True
@@ -71,7 +72,7 @@ def main() -> int:
     with zipfile.ZipFile(OUT_PATH, "w", zipfile.ZIP_DEFLATED) as zf:
         for dirpath, dirnames, filenames in os.walk(ROOT):
             # 原地剪枝，避免进入排除目录
-            dirnames[:] = [d for d in dirnames if d not in EXCLUDE_DIRS]
+            dirnames[:] = [d for d in dirnames if d.lower() not in EXCLUDE_DIRS_LOWER]
             for fn in filenames:
                 full = os.path.join(dirpath, fn)
                 rel = os.path.relpath(full, ROOT)
@@ -89,8 +90,7 @@ def main() -> int:
     with zipfile.ZipFile(OUT_PATH) as zf:
         names = zf.namelist()
     leaked = [n for n in names
-              if _is_sensitive_name(os.path.basename(n))
-              or n.endswith("__pycache__")]
+              if should_exclude(n) or n.endswith("__pycache__")]
     if leaked:
         print("[FAIL] 包内发现敏感/临时文件：")
         for n in leaked[:20]:
