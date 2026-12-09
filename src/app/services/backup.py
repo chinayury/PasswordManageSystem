@@ -336,6 +336,8 @@ def restore_backup(uploaded_path: str, user_id: int) -> tuple[bool, str]:
             logger.debug("清理历史预恢复快照失败", exc_info=True)
         log_operation(user_id, "restore_db", "system", None,
                       f"从备份恢复数据库（恢复前快照: {os.path.basename(pre)}）")
+        # 审计写入使用的 bypass 连接不持共享锁，必须在排他锁释放前关闭。
+        _release_app_connections()
         logger.warning("数据库已从备份恢复，预恢复快照: %s", pre)
         return True, "数据库恢复成功，已切换到新库；建议重启服务以确保全部连接生效"
 

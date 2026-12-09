@@ -14,6 +14,17 @@ import sys
 _ROOT_MARKERS = ("pyproject.toml", "run.py", "wsgi.py")
 
 
+def _user_data_dir() -> str:
+    """wheel 安装形态使用的用户可写数据目录，避免写入 site-packages。"""
+    if os.name == "nt":
+        root = os.getenv("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local")
+    elif sys.platform == "darwin":
+        root = os.path.expanduser("~/Library/Application Support")
+    else:
+        root = os.getenv("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    return os.path.join(root, "PasswordManageSystem")
+
+
 def _base_dir() -> str:
     if getattr(sys, "frozen", False):  # PyInstaller 打包环境
         return os.path.dirname(os.path.abspath(sys.executable))
@@ -24,8 +35,8 @@ def _base_dir() -> str:
         if any(os.path.exists(os.path.join(cur, m)) for m in _ROOT_MARKERS):
             return cur
         parent = os.path.dirname(cur)
-        if parent == cur:  # 已到文件系统根仍未命中，回退到 app 包的上一级
-            return os.path.dirname(os.path.dirname(here))
+        if parent == cur:  # 已到文件系统根仍未命中，使用用户数据目录
+            return _user_data_dir()
         cur = parent
 
 
@@ -42,5 +53,5 @@ LOG_FOLDER = os.getenv("LOG_FOLDER", os.path.join(BASE_DIR, "logs"))
 
 def ensure_runtime_dirs() -> None:
     """确保运行期需要的目录存在（幂等）。"""
-    for folder in (UPLOAD_FOLDER, BACKUP_FOLDER, LOG_FOLDER):
+    for folder in (BASE_DIR, UPLOAD_FOLDER, BACKUP_FOLDER, LOG_FOLDER):
         os.makedirs(folder, exist_ok=True)

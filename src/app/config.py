@@ -15,6 +15,7 @@ from .version import __version__
 
 # 兼容旧版 run.py 的首次生成 .env 行为：仅当文件完全不存在时生成一份
 _ENV_FILE = os.path.join(BASE_DIR, ".env")
+os.makedirs(BASE_DIR, exist_ok=True)
 if not os.path.exists(_ENV_FILE):
     from cryptography.fernet import Fernet
 

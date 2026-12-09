@@ -116,6 +116,15 @@ jobs:
       - name: Run regression tests against installed wheel
         run: python -m pytest tests/ -q
 
+      - name: Run installed-wheel smoke from empty directory
+        run: |
+          mkdir -p wheel-smoke
+          cd wheel-smoke
+          export HOME="$PWD/home"
+          export XDG_DATA_HOME="$PWD/data"
+          password-manager --version
+          test -f "$XDG_DATA_HOME/PasswordManageSystem/.env"
+
   image-smoke:
     name: Container smoke
     needs: test
@@ -178,6 +187,10 @@ jobs:
     outputs:
       digest: ${{ steps.publish.outputs.digest }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
       - name: Compute lowercase image name
         run: echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
@@ -201,7 +214,7 @@ jobs:
           docker tag pdm:release-smoke "${IMAGE_NAME}:${RELEASE_TAG}"
           docker push "${IMAGE_NAME}:latest"
           docker push "${IMAGE_NAME}:${RELEASE_TAG}"
-          digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE_NAME}:${RELEASE_TAG}" | awk -v prefix="${IMAGE_NAME}@sha256:" 'index($0,prefix)==1 {print; exit}')
+          digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${IMAGE_NAME}:${RELEASE_TAG}" | python scripts/extract_image_digest.py "${IMAGE_NAME}@sha256:")
           test -n "$digest"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 

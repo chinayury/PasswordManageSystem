@@ -39,9 +39,9 @@ EXCLUDE_EXACT = {"password_manager.spec"}
 
 
 def _is_sensitive_name(name: str) -> bool:
-    lower = name.lower()
-    if lower == ".env.example":
+    if name == ".env.example":
         return False
+    lower = name.lower()
     if lower == ".env" or lower.startswith(".env."):
         return True
     if lower.endswith((

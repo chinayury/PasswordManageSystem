@@ -58,6 +58,7 @@ def _create_record(app, user_id, device_model):
 
 @pytest.mark.parametrize("path", [
     "Uploads/private.pdf", "Data/.secrets.env", "vault.sqlite", "vault.sqlite3",
+    ".ENV.EXAMPLE", ".Env.Example",
 ])
 def test_packager_excludes_mixed_case_directories_and_sqlite_names(path):
     assert should_exclude(path)
@@ -84,7 +85,7 @@ def test_release_workflow_tests_and_publishes_exact_artifacts():
     assert "docker save pdm:release-smoke -o release-image.tar" in workflow
     assert "docker load -i image/release-image.tar" in workflow
     assert 'docker tag pdm:release-smoke "${IMAGE_NAME}:${RELEASE_TAG}"' in workflow
-    assert 'awk -v prefix="${IMAGE_NAME}@sha256:"' in workflow
+    assert "python scripts/extract_image_digest.py" in workflow
     assert "printf '%s\\n' \"${{ needs.docker.outputs.digest }}\" > dist/image-digest.txt" in workflow
 
 
