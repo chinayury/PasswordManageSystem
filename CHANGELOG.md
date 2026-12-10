@@ -2,6 +2,27 @@
 
 本文件记录 PasswordManageSystem 的显著变更（新增在前）。
 
+## [2026-12-11] v0.3.11 · wheel 升级迁移与配置顺序加固
+
+### Fixed（修复）
+
+- wheel 升级时自动从旧版安装相邻目录迁移 `.env`、数据库和运行目录；新旧目录同时有数据时拒绝启动，要求人工合并。
+- dotenv 加载后重算数据路径，`.env` 中的 `DATABASE_PATH` / `UPLOAD_FOLDER` / `BACKUP_FOLDER` / `LOG_FOLDER` 不再被忽略。
+- 源码或 wheel 生成的密钥目录权限为 `0700`、`.env` 权限为 `0600`（POSIX）。
+
+### Changed（依赖与发布）
+
+- PyOTP 2.12.4 → 2.12.5，包含 provisioning URI 标签斜杠编码修复；TOTP 校验与存储格式不变。
+- installed-wheel 冒烟改为真实启动服务并验证 `/healthz`、数据库和运行目录。
+
+### Tests（新增）
+
+- 新增 5 项回归用例，覆盖旧数据迁移、目录冲突、dotenv 路径顺序、密钥权限和真实服务冒烟门禁。
+
+### 兼容性说明
+
+- 无数据库结构变更；源码与 Docker 数据目录不变。wheel 升级会保留旧副本，新目录已有数据时需人工合并。
+
 ## [2026-12-10] v0.3.10 · wheel 运行目录与恢复连接收敛
 
 ### Fixed（修复）

@@ -10,20 +10,29 @@ import sys
 
 from dotenv import load_dotenv
 
-from .paths import BASE_DIR, LOG_FOLDER, ensure_runtime_dirs
+from . import paths
 from .version import __version__
 
-# 兼容旧版 run.py 的首次生成 .env 行为：仅当文件完全不存在时生成一份
-_ENV_FILE = os.path.join(BASE_DIR, ".env")
-os.makedirs(BASE_DIR, exist_ok=True)
-if not os.path.exists(_ENV_FILE):
+
+def _ensure_env_file(base_dir: str) -> str:
+    """创建受限权限的密钥文件，返回其路径。"""
+    env_file = os.path.join(base_dir, ".env")
+    os.makedirs(base_dir, mode=0o700, exist_ok=True)
+    if os.path.exists(env_file):
+        return env_file
     from cryptography.fernet import Fernet
 
-    with open(_ENV_FILE, "w", encoding="utf-8") as f:
+    fd = os.open(env_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(f"SECRET_KEY={os.urandom(32).hex()}\n")
         f.write(f"ENCRYPTION_KEY={Fernet.generate_key().decode()}\n")
+    return env_file
 
+
+# 兼容旧版 run.py 的首次生成 .env 行为：仅当文件完全不存在时生成一份
+_ENV_FILE = _ensure_env_file(paths.BASE_DIR)
 load_dotenv(_ENV_FILE)
+paths.configure_paths()
 
 
 def _bool(name: str, default: str = "false") -> bool:
@@ -186,7 +195,7 @@ class BaseConfig:
     HEALTH_MAX_AGE_DAYS = _int("HEALTH_MAX_AGE_DAYS", "365", minimum=1)
 
     # --- 日志 ---
-    LOG_FOLDER = LOG_FOLDER
+    LOG_FOLDER = paths.LOG_FOLDER
     # v0.1.0 第六轮修复 BU-09：旧实现 .upper() 后直接交给 logging.setLevel，
     # .env 手写非标准级别名（LOG_LEVEL=verbose）会在 create_app() 里抛
     # ValueError: Unknown level，服务起不来且报错栈指向 logging 模块而非配置项。
@@ -206,7 +215,7 @@ class TestConfig(BaseConfig):
     TESTING = True
     # 测试环境允许显式注入密钥；WTF_CSRF 保留开启以覆盖 CSRF 用例，
     # 需要绕过时在用例中显式设置 WTF_CSRF_ENABLED=False
-    DATABASE = os.path.join(BASE_DIR, "tests", "_instance", "test.db")
+    DATABASE = os.path.join(paths.BASE_DIR, "tests", "_instance", "test.db")
 
 
 CONFIG_MAP = {"development": DevConfig, "production": ProdConfig, "testing": TestConfig}
@@ -218,7 +227,7 @@ def load_config():
     cfg_cls = CONFIG_MAP.get(env, ProdConfig)
     cfg = cfg_cls()
 
-    ensure_runtime_dirs()
+    paths.ensure_runtime_dirs()
 
     # 密钥缺失是致命问题：宁可拒绝启动也不静默回退随机密钥
     # （旧版回退随机密钥会导致重启后所有存量密文无法解密）

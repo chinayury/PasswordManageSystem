@@ -29,6 +29,7 @@ def app(tmp_path):
 
 def test_installed_wheel_fallback_uses_user_data_directory(monkeypatch):
     monkeypatch.setattr(paths, "_ROOT_MARKERS", ())
+    monkeypatch.setattr(paths, "_migrate_legacy_data", lambda legacy, target: None)
     base = paths._base_dir()
     assert Path(base).name == "PasswordManageSystem"
     assert "site-packages" not in base.lower()

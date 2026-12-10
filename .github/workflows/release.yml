@@ -118,12 +118,42 @@ jobs:
 
       - name: Run installed-wheel smoke from empty directory
         run: |
-          mkdir -p wheel-smoke
+          mkdir -p wheel-smoke/home wheel-smoke/data
           cd wheel-smoke
           export HOME="$PWD/home"
           export XDG_DATA_HOME="$PWD/data"
+          export HOST=127.0.0.1 PORT=18084
           password-manager --version
+          password-manager > server.log 2>&1 &
+          pid=$!
+          trap 'kill $pid 2>/dev/null || true' EXIT
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18084/healthz -o healthz.json; then
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ok" != "1" ]; then
+            cat server.log
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          import tomllib
+          from pathlib import Path
+
+          expected = tomllib.loads(Path("../pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          data = json.loads(Path("healthz.json").read_text(encoding="utf-8"))
+          assert data.get("success") is True and data.get("status") == "ok", data
+          assert data.get("version") == expected, data
+          PY
           test -f "$XDG_DATA_HOME/PasswordManageSystem/.env"
+          test -f "$XDG_DATA_HOME/PasswordManageSystem/password_manager.db"
+          test -d "$XDG_DATA_HOME/PasswordManageSystem/uploads"
+          test -d "$XDG_DATA_HOME/PasswordManageSystem/backups"
+          test -d "$XDG_DATA_HOME/PasswordManageSystem/logs"
 
   image-smoke:
     name: Container smoke
