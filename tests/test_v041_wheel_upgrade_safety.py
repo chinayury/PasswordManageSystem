@@ -1,5 +1,6 @@
 """v0.3.11 回归：wheel 升级迁移、dotenv 路径、权限与真实冒烟。"""
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -16,12 +17,15 @@ def test_legacy_wheel_data_is_copied_to_user_directory(tmp_path):
     target = tmp_path / "target"
     legacy.mkdir()
     (legacy / ".env").write_text("SECRET_KEY=old\nENCRYPTION_KEY=old\n", encoding="utf-8")
-    (legacy / "password_manager.db").write_bytes(b"database")
+    with sqlite3.connect(legacy / "password_manager.db") as conn:
+        conn.execute("CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT)")
+        conn.execute("INSERT INTO records (value) VALUES ('database')")
     (legacy / "uploads").mkdir()
     (legacy / "uploads" / "proof.bin").write_bytes(b"proof")
     paths._migrate_legacy_data(str(legacy), str(target))
     assert (target / ".env").read_text(encoding="utf-8").startswith("SECRET_KEY=old")
-    assert (target / "password_manager.db").read_bytes() == b"database"
+    with sqlite3.connect(target / "password_manager.db") as conn:
+        assert conn.execute("SELECT value FROM records").fetchone()[0] == "database"
     assert (target / "uploads" / "proof.bin").read_bytes() == b"proof"
     assert (legacy / ".env").exists()
 

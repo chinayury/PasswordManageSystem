@@ -11,7 +11,9 @@
 import logging
 import os
 import shutil
+import sqlite3
 import sys
+import tempfile
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +41,40 @@ def _has_runtime_data(path: str) -> bool:
     return any(os.path.exists(os.path.join(path, name)) for name in _RUNTIME_FILES)
 
 
+def _is_installed_package_path(path: str) -> bool:
+    parts = path.replace("\\", "/").split("/")
+    return any(part.lower() in {"site-packages", "dist-packages"} for part in parts)
+
+
+def _migrate_legacy_db(source: str, target: str) -> None:
+    """用 SQLite 在线备份 API 生成一致快照，再原子发布到目标路径。"""
+    if not os.path.isfile(source):
+        return
+    os.makedirs(os.path.dirname(target) or ".", mode=0o700, exist_ok=True)
+    fd, staged = tempfile.mkstemp(
+        prefix=".pdm-migrate-", suffix=".db",
+        dir=os.path.dirname(target) or ".",
+    )
+    os.close(fd)
+    try:
+        src = sqlite3.connect(source)
+        dst = sqlite3.connect(staged)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        os.replace(staged, target)
+    except Exception:
+        try:
+            os.remove(staged)
+        except OSError:
+            logger.debug("清理迁移暂存数据库失败: %s", staged, exc_info=True)
+        raise
+
+
 def _migrate_legacy_data(legacy: str, target: str) -> None:
-    """把旧版 wheel 安装相邻目录中的运行数据复制到用户目录，不删除旧副本。"""
+    """把旧版 wheel 安装相邻目录中的运行数据迁移到用户目录，不删除旧副本。"""
     if not _has_runtime_data(legacy):
         return
     if _has_runtime_data(target):
@@ -48,10 +82,16 @@ def _migrate_legacy_data(legacy: str, target: str) -> None:
             "检测到旧版与新版 PasswordManageSystem 数据目录同时存在，"
             "请手动合并后再启动，避免覆盖现有数据")
     os.makedirs(target, mode=0o700, exist_ok=True)
-    for name in _RUNTIME_FILES:
-        source = os.path.join(legacy, name)
-        if os.path.isfile(source):
-            shutil.copy2(source, os.path.join(target, name))
+    env_source = os.path.join(legacy, ".env")
+    env_target = os.path.join(target, ".env")
+    if os.path.isfile(env_source):
+        shutil.copy2(env_source, env_target)
+        if os.name != "nt":
+            os.chmod(env_target, 0o600)
+    _migrate_legacy_db(
+        os.path.join(legacy, "password_manager.db"),
+        os.path.join(target, "password_manager.db"),
+    )
     for name in _RUNTIME_DIRS:
         source = os.path.join(legacy, name)
         if os.path.isdir(source):
@@ -59,17 +99,22 @@ def _migrate_legacy_data(legacy: str, target: str) -> None:
     logger.warning("已从旧版 wheel 数据目录迁移运行数据到: %s", target)
 
 
-def _base_dir() -> str:
+def _base_dir(file_path: str | None = None) -> str:
     if getattr(sys, "frozen", False):  # PyInstaller 打包环境
         return os.path.dirname(os.path.abspath(sys.executable))
+    here = os.path.dirname(os.path.abspath(file_path or __file__))
+    if _is_installed_package_path(here):
+        target = _user_data_dir()
+        legacy = os.path.dirname(os.path.dirname(here))
+        _migrate_legacy_data(legacy, target)
+        return target
     # 源码运行：从本文件所在目录逐级向上，定位项目根
-    here = os.path.dirname(os.path.abspath(__file__))
     cur = here
     while True:
         if any(os.path.exists(os.path.join(cur, m)) for m in _ROOT_MARKERS):
             return cur
         parent = os.path.dirname(cur)
-        if parent == cur:  # 已到文件系统根仍未命中，使用用户数据目录
+        if parent == cur:
             target = _user_data_dir()
             legacy = os.path.dirname(os.path.dirname(here))
             _migrate_legacy_data(legacy, target)

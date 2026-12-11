@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import tempfile
 import threading
+import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 
@@ -18,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 _restore_lock = threading.Lock()
 _RESTORE_LOCK_TIMEOUT = 15
-_BACKUP_NAME_RE = re.compile(r"^backup_\d{8}_\d{6}\.db$")
+_BACKUP_NAME_RE = re.compile(r"^backup_\d{8}_\d{6}(?:_[0-9a-f]{8})?\.db$")
 PRE_RESTORE_PREFIX = "pre_restore_"
 
 
@@ -56,19 +57,43 @@ def _default_backup_folder() -> str:
     return paths.BACKUP_FOLDER
 
 
+def _next_backup_path(folder: str) -> str:
+    stem = f"backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}"
+    return os.path.join(folder, f"{stem}_{uuid.uuid4().hex[:8]}.db")
+
+
+def _write_atomic_backup(source_db: str, dest_path: str) -> None:
+    folder = os.path.dirname(dest_path) or "."
+    fd, staged = tempfile.mkstemp(prefix=".backup_", suffix=".tmp", dir=folder)
+    os.close(fd)
+    try:
+        src = sqlite3.connect(source_db)
+        dst = sqlite3.connect(staged)
+        try:
+            src.backup(dst)
+            if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise sqlite3.DatabaseError("备份完整性检查失败")
+        finally:
+            dst.close()
+            src.close()
+        with open(staged, "rb+") as handle:
+            os.fsync(handle.fileno())
+        os.replace(staged, dest_path)
+    except Exception:
+        try:
+            os.remove(staged)
+        except OSError:
+            logger.debug("清理备份暂存文件失败: %s", staged, exc_info=True)
+        raise
+
+
 def create_backup(user_id: int | None = None) -> str:
     """使用 SQLite 在线备份 API 生成一致性备份，返回文件名。"""
-    os.makedirs(_backup_folder(), exist_ok=True)
-    filename = f"backup_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}.db"
-    dest_path = os.path.join(_backup_folder(), filename)
-
-    src = sqlite3.connect(current_app.config["DATABASE"])
-    dst = sqlite3.connect(dest_path)
-    try:
-        src.backup(dst)
-    finally:
-        dst.close()
-        src.close()
+    folder = _backup_folder()
+    os.makedirs(folder, exist_ok=True)
+    dest_path = _next_backup_path(folder)
+    filename = os.path.basename(dest_path)
+    _write_atomic_backup(current_app.config["DATABASE"], dest_path)
 
     _prune_old_backups()
     if user_id:

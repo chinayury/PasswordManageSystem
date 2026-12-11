@@ -19,6 +19,8 @@ def _ensure_env_file(base_dir: str) -> str:
     env_file = os.path.join(base_dir, ".env")
     os.makedirs(base_dir, mode=0o700, exist_ok=True)
     if os.path.exists(env_file):
+        if os.name != "nt":
+            os.chmod(env_file, 0o600)
         return env_file
     from cryptography.fernet import Fernet
 
@@ -150,7 +152,6 @@ class BaseConfig:
 
     # --- 数据 ---
     from .paths import DATABASE_PATH as DATABASE  # noqa: E402 依赖已在顶部加载
-    UPLOAD_FOLDER = None  # 由子类/工厂注入（避免循环路径计算）
     ALLOWED_UPLOAD_EXTENSIONS = {
         "png", "jpg", "jpeg", "gif", "bmp", "tiff", "pdf", "txt", "docx", "xlsx",
     }
