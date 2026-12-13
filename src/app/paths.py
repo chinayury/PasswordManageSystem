@@ -6,7 +6,7 @@
   布局调整无需改本文件）；
 - PyInstaller 打包运行：可执行文件所在目录（而 *不是* sys._MEIPASS
   临时解压目录——旧版把数据库/上传目录放进 _MEIPASS，重启后数据全部丢失）；
-- wheel 安装运行：用户可写数据目录，并从旧版 site-packages 相邻位置迁移存量数据。
+- wheel 安装运行：用户可写数据目录，并从旧版 site-packages 相邻位置或项目根迁移存量数据。
 """
 import logging
 import os
@@ -24,6 +24,7 @@ _RUNTIME_FILES = (
     "password_manager.db-shm",
 )
 _RUNTIME_DIRS = ("uploads", "backups", "logs")
+_MIGRATION_MARKER = ".legacy-migration-complete"
 
 
 def _user_data_dir() -> str:
@@ -44,6 +45,22 @@ def _has_runtime_data(path: str) -> bool:
 def _is_installed_package_path(path: str) -> bool:
     parts = path.replace("\\", "/").split("/")
     return any(part.lower() in {"site-packages", "dist-packages"} for part in parts)
+
+
+def _legacy_candidates(here: str) -> list[str]:
+    """列出旧版可能使用过的数据目录：项目根与旧的包父目录。"""
+    candidates = []
+    cur = here
+    while True:
+        if os.path.exists(os.path.join(cur, "pyproject.toml")):
+            candidates.append(cur)
+            break
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    candidates.append(os.path.dirname(os.path.dirname(here)))
+    return list(dict.fromkeys(candidates))
 
 
 def _migrate_legacy_db(source: str, target: str) -> None:
@@ -73,30 +90,82 @@ def _migrate_legacy_db(source: str, target: str) -> None:
         raise
 
 
-def _migrate_legacy_data(legacy: str, target: str) -> None:
-    """把旧版 wheel 安装相邻目录中的运行数据迁移到用户目录，不删除旧副本。"""
-    if not _has_runtime_data(legacy):
+def _tighten_secret_file(path: str) -> None:
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        logger.warning("无法收紧密钥文件权限: %s", path, exc_info=True)
+
+
+def _migrate_legacy_data(legacy_dirs, target: str) -> None:
+    """把旧版数据迁移到用户目录；成功后写标记，保证重复启动幂等。"""
+    if isinstance(legacy_dirs, str):
+        legacy_dirs = [legacy_dirs]
+    if os.path.exists(os.path.join(target, _MIGRATION_MARKER)):
         return
     if _has_runtime_data(target):
         raise RuntimeError(
-            "检测到旧版与新版 PasswordManageSystem 数据目录同时存在，"
-            "请手动合并后再启动，避免覆盖现有数据")
-    os.makedirs(target, mode=0o700, exist_ok=True)
-    env_source = os.path.join(legacy, ".env")
-    env_target = os.path.join(target, ".env")
-    if os.path.isfile(env_source):
-        shutil.copy2(env_source, env_target)
-        if os.name != "nt":
-            os.chmod(env_target, 0o600)
-    _migrate_legacy_db(
-        os.path.join(legacy, "password_manager.db"),
-        os.path.join(target, "password_manager.db"),
-    )
-    for name in _RUNTIME_DIRS:
-        source = os.path.join(legacy, name)
-        if os.path.isdir(source):
-            shutil.copytree(source, os.path.join(target, name), dirs_exist_ok=True)
-    logger.warning("已从旧版 wheel 数据目录迁移运行数据到: %s", target)
+            "检测到新版数据目录已有数据，但缺少迁移完成标记；"
+            "请人工核对旧版与新版数据后再启动，避免覆盖现有数据")
+    sources = [path for path in dict.fromkeys(legacy_dirs) if _has_runtime_data(path)]
+    if not sources:
+        return
+    if len(sources) > 1:
+        raise RuntimeError(
+            "检测到多个旧版数据目录同时存在数据，请人工合并后再启动："
+            + "、".join(sources))
+    legacy = sources[0]
+    parent = os.path.dirname(target) or "."
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    staging = tempfile.mkdtemp(prefix=".pdm-migrate-", dir=parent)
+    published = []
+    try:
+        env_source = os.path.join(legacy, ".env")
+        env_staged = os.path.join(staging, ".env")
+        if os.path.isfile(env_source):
+            shutil.copy2(env_source, env_staged)
+            _tighten_secret_file(env_staged)
+        db_source = os.path.join(legacy, "password_manager.db")
+        db_staged = os.path.join(staging, "password_manager.db")
+        _migrate_legacy_db(db_source, db_staged)
+        for name in _RUNTIME_DIRS:
+            source = os.path.join(legacy, name)
+            if os.path.isdir(source):
+                shutil.copytree(source, os.path.join(staging, name), dirs_exist_ok=True)
+
+        os.makedirs(target, mode=0o700, exist_ok=True)
+        for name in (".env", "password_manager.db"):
+            staged = os.path.join(staging, name)
+            if os.path.exists(staged):
+                dest = os.path.join(target, name)
+                os.replace(staged, dest)
+                published.append(dest)
+        for name in _RUNTIME_DIRS:
+            staged = os.path.join(staging, name)
+            if os.path.isdir(staged):
+                shutil.copytree(
+                    staged, os.path.join(target, name), dirs_exist_ok=True)
+        marker = os.path.join(target, _MIGRATION_MARKER)
+        with open(marker, "w", encoding="utf-8") as handle:
+            handle.write("migrated\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        logger.warning("已从旧版数据目录迁移运行数据到: %s", target)
+    except Exception:
+        for path in reversed(published):
+            try:
+                os.remove(path)
+            except OSError:
+                logger.debug("清理迁移目标文件失败: %s", path, exc_info=True)
+        try:
+            os.remove(os.path.join(target, _MIGRATION_MARKER))
+        except OSError:
+            pass
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _base_dir(file_path: str | None = None) -> str:
@@ -105,8 +174,7 @@ def _base_dir(file_path: str | None = None) -> str:
     here = os.path.dirname(os.path.abspath(file_path or __file__))
     if _is_installed_package_path(here):
         target = _user_data_dir()
-        legacy = os.path.dirname(os.path.dirname(here))
-        _migrate_legacy_data(legacy, target)
+        _migrate_legacy_data(_legacy_candidates(here), target)
         return target
     # 源码运行：从本文件所在目录逐级向上，定位项目根
     cur = here
@@ -116,8 +184,7 @@ def _base_dir(file_path: str | None = None) -> str:
         parent = os.path.dirname(cur)
         if parent == cur:
             target = _user_data_dir()
-            legacy = os.path.dirname(os.path.dirname(here))
-            _migrate_legacy_data(legacy, target)
+            _migrate_legacy_data([os.path.dirname(os.path.dirname(here))], target)
             return target
         cur = parent
 

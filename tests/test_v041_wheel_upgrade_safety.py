@@ -37,7 +37,7 @@ def test_legacy_and_new_data_directories_conflict_fails_fast(tmp_path):
     target.mkdir()
     (legacy / ".env").write_text("SECRET_KEY=old\n", encoding="utf-8")
     (target / ".env").write_text("SECRET_KEY=new\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="手动合并"):
+    with pytest.raises(RuntimeError, match="人工"):
         paths._migrate_legacy_data(str(legacy), str(target))
 
 

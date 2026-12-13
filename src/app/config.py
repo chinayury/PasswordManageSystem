@@ -5,6 +5,7 @@
   避免旧版"随机回退密钥导致存量密文不可解"的隐患。
 - Cookie 安全属性默认加固；SESSION_COOKIE_SECURE 部署 HTTPS 后应置 true。
 """
+import logging
 import os
 import sys
 
@@ -13,6 +14,8 @@ from dotenv import load_dotenv
 from . import paths
 from .version import __version__
 
+logger = logging.getLogger(__name__)
+
 
 def _ensure_env_file(base_dir: str) -> str:
     """创建受限权限的密钥文件，返回其路径。"""
@@ -20,7 +23,10 @@ def _ensure_env_file(base_dir: str) -> str:
     os.makedirs(base_dir, mode=0o700, exist_ok=True)
     if os.path.exists(env_file):
         if os.name != "nt":
-            os.chmod(env_file, 0o600)
+            try:
+                os.chmod(env_file, 0o600)
+            except OSError:
+                logger.warning("无法收紧密钥文件权限: %s", env_file, exc_info=True)
         return env_file
     from cryptography.fernet import Fernet
 
