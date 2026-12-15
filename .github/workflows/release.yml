@@ -165,7 +165,14 @@ jobs:
           ref: ${{ inputs.tag || github.ref_name }}
 
       - name: Build smoke image
-        run: docker build -t pdm:release-smoke .
+        run: |
+          if docker buildx version >/dev/null 2>&1; then
+            # 关闭 provenance/sbom，保持单平台单清单镜像，避免产生未打标签的
+            # 子清单被后续清理误删，导致已发布镜像不可拉取。
+            docker buildx build --load --provenance=false --sbom=false -t pdm:release-smoke .
+          else
+            docker build -t pdm:release-smoke .
+          fi
 
       - name: Run container smoke
         run: |
@@ -332,12 +339,50 @@ jobs:
             done
             if [ "$keep" = "1" ]; then
               echo "keep ${vid} (${vtags})"
+            elif [ -z "${vtags//,/}" ]; then
+              # 无标签版本可能是当前镜像索引引用的子清单（attestation/多平台），
+              # 删除会让已发布镜像不可拉取；保留并由下面的可拉取校验兜底。
+              echo "keep untagged ${vid} (may be referenced by a tagged manifest)"
             else
               gh api -X DELETE "users/${owner}/packages/container/${pkg}/versions/${vid}" \
                 && echo "deleted GHCR version ${vid} (${vtags})"
             fi
           done < ghcr.tsv
           exit 0
+
+      - name: Verify published image is still pullable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${RELEASE_TAG}"
+          echo "verifying ${image}"
+          docker pull "${image}"
+          docker run -d --name pdm-cleanup-verify -p 18085:6082 "${image}"
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18085/healthz -o healthz-verify.json; then
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ok" != "1" ]; then
+            docker logs --tail 60 pdm-cleanup-verify || true
+            docker rm -f pdm-cleanup-verify || true
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          import tomllib
+          from pathlib import Path
+
+          expected = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          data = json.loads(Path("healthz-verify.json").read_text(encoding="utf-8"))
+          assert data.get("status") == "ok" and data.get("version") == expected, data
+          print(f"published image verified: {expected}")
+          PY
+          docker rm -f pdm-cleanup-verify || true
 
       - name: Delete artifacts from older runs
         env:
