@@ -356,12 +356,14 @@ jobs:
         run: |
           set -e
           image="ghcr.io/${GITHUB_REPOSITORY,,}:${RELEASE_TAG}"
-          echo "verifying ${image}"
+          expected="${RELEASE_TAG#v}"
+          echo "verifying ${image} reports version ${expected}"
           docker pull "${image}"
           docker run -d --name pdm-cleanup-verify -p 18085:6082 "${image}"
           ok=0
           for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:18085/healthz -o healthz-verify.json; then
+            if curl -fsS --retry 5 --retry-connrefused --retry-delay 2 \
+              http://127.0.0.1:18085/healthz -o healthz-verify.json; then
               ok=1
               break
             fi
@@ -372,17 +374,13 @@ jobs:
             docker rm -f pdm-cleanup-verify || true
             exit 1
           fi
-          python - <<'PY'
-          import json
-          import tomllib
-          from pathlib import Path
-
-          expected = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-          data = json.loads(Path("healthz-verify.json").read_text(encoding="utf-8"))
-          assert data.get("status") == "ok" and data.get("version") == expected, data
-          print(f"published image verified: {expected}")
-          PY
+          version=$(python -c "import json,sys;print(json.load(open('healthz-verify.json')).get('version',''))")
+          status=$(python -c "import json,sys;print(json.load(open('healthz-verify.json')).get('status',''))")
+          echo "image healthz status=${status} version=${version}"
+          test "${status}" = "ok"
+          test "${version}" = "${expected}"
           docker rm -f pdm-cleanup-verify || true
+          echo "published image verified: ${version}"
 
       - name: Delete artifacts from older runs
         env:
