@@ -65,6 +65,32 @@ def test_migration_is_idempotent_across_restarts(tmp_path):
         assert conn.execute("SELECT value FROM records").fetchone()[0] == "migrated"
 
 
+def test_first_run_data_does_not_block_later_starts(tmp_path):
+    """无旧数据时，首次运行在用户目录生成的数据不应被误判为迁移冲突。"""
+    legacy = tmp_path / "legacy"
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / ".env").write_text("SECRET_KEY=new\n", encoding="utf-8")
+    paths._migrate_legacy_data([str(legacy)], str(target))
+    assert (target / paths._MIGRATION_MARKER).exists()
+    assert (target / ".env").read_text(encoding="utf-8") == "SECRET_KEY=new\n"
+    # 二次启动直接返回，不重复写标记、不改动已有数据
+    paths._migrate_legacy_data([str(legacy)], str(target))
+    assert (target / ".env").read_text(encoding="utf-8") == "SECRET_KEY=new\n"
+
+
+def test_target_and_legacy_data_still_require_manual_merge(tmp_path):
+    """新旧目录同时有数据且缺少标记时仍拒绝启动，避免覆盖。"""
+    legacy = tmp_path / "legacy"
+    target = tmp_path / "target"
+    _write_legacy_data(legacy, value="legacy")
+    target.mkdir()
+    (target / ".env").write_text("SECRET_KEY=new\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="人工核对"):
+        paths._migrate_legacy_data(str(legacy), str(target))
+    assert not (target / paths._MIGRATION_MARKER).exists()
+
+
 def test_project_local_venv_migrates_project_root_data(tmp_path, monkeypatch):
     project = tmp_path / "project"
     package = project / ".venv" / "lib" / "python3.11" / "site-packages" / "app"

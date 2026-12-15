@@ -99,19 +99,34 @@ def _tighten_secret_file(path: str) -> None:
         logger.warning("无法收紧密钥文件权限: %s", path, exc_info=True)
 
 
+def _write_marker(target: str) -> None:
+    """写入迁移完成标记，标记该目录已完成一次性初始化。"""
+    os.makedirs(target, mode=0o700, exist_ok=True)
+    marker = os.path.join(target, _MIGRATION_MARKER)
+    with open(marker, "w", encoding="utf-8") as handle:
+        handle.write("migrated\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
 def _migrate_legacy_data(legacy_dirs, target: str) -> None:
     """把旧版数据迁移到用户目录；成功后写标记，保证重复启动幂等。"""
     if isinstance(legacy_dirs, str):
         legacy_dirs = [legacy_dirs]
-    if os.path.exists(os.path.join(target, _MIGRATION_MARKER)):
+    marker = os.path.join(target, _MIGRATION_MARKER)
+    if os.path.exists(marker):
+        return
+    sources = [path for path in dict.fromkeys(legacy_dirs) if _has_runtime_data(path)]
+    if not sources:
+        # 无旧数据可迁移：目标目录里的内容就是本机首次运行生成的，
+        # 补写标记让后续启动直接返回，避免把正常启动误判为数据冲突。
+        if _has_runtime_data(target):
+            _write_marker(target)
         return
     if _has_runtime_data(target):
         raise RuntimeError(
             "检测到新版数据目录已有数据，但缺少迁移完成标记；"
             "请人工核对旧版与新版数据后再启动，避免覆盖现有数据")
-    sources = [path for path in dict.fromkeys(legacy_dirs) if _has_runtime_data(path)]
-    if not sources:
-        return
     if len(sources) > 1:
         raise RuntimeError(
             "检测到多个旧版数据目录同时存在数据，请人工合并后再启动："
@@ -147,11 +162,7 @@ def _migrate_legacy_data(legacy_dirs, target: str) -> None:
             if os.path.isdir(staged):
                 shutil.copytree(
                     staged, os.path.join(target, name), dirs_exist_ok=True)
-        marker = os.path.join(target, _MIGRATION_MARKER)
-        with open(marker, "w", encoding="utf-8") as handle:
-            handle.write("migrated\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        _write_marker(target)
         logger.warning("已从旧版数据目录迁移运行数据到: %s", target)
     except Exception:
         for path in reversed(published):
