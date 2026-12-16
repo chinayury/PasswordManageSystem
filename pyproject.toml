@@ -9,7 +9,7 @@ description = "密码管理系统 PasswordManageSystem (PDM)：团队密码管�
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "智维ITMSKY" }]
-license = "AGPL-3.0-or-later"
+license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["password", "vault", "flask", "security"]
 classifiers = [

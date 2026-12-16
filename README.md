@@ -1,7 +1,7 @@
 # 密码管理系统 PasswordManageSystem (PDM)
 
 [![CI](https://github.com/chinayury/PasswordManageSystem/actions/workflows/ci.yml/badge.svg)](https://github.com/chinayury/PasswordManageSystem/actions/workflows/ci.yml)
-[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 团队密码管理 Web 系统：密码记录加密存储、受控共享、两步验证、API 密钥集成、
 全链路审计。本仓库为对外唯一稳定基线，版本演进与变更明细见 `CHANGELOG.md`。
@@ -85,7 +85,7 @@ PasswordManageSystem/
 ├── requirements.txt        # 版本锁定依赖
 ├── .env.example            # 环境变量模板（无真实密钥）
 ├── .dockerignore           # Docker 构建上下文瘦身
-├── LICENSE                 # AGPL-3.0-or-later
+├── LICENSE                 # MIT
 ├── package_release.py      # 交付打包脚本（敏感文件双排除自检）
 ├── CHANGELOG.md            # 变更记录（只追加，不改历史）
 └── README.md
@@ -156,10 +156,9 @@ python -m app        # 模块入口（等价 wsgi.py 的 waitress 模式）
 开发者：智维ITMSKY
 版权：Copyright (C) 2026 智维ITMSKY
 官网：http://www.itmsky.com
-许可证：GNU Affero General Public License v3.0 or later（AGPL-3.0-or-later，见 LICENSE）
-SPDX-License-Identifier: AGPL-3.0-or-later
+许可证：MIT License（MIT，见 LICENSE）
+SPDX-License-Identifier: MIT
 
-> 本程序是自由软件：你可以遵照 GNU Affero 通用公共许可证第3版或后续版本的规定，重新分发和/或修改它。
-> 本程序旨在广泛共享，但不提供任何担保；甚至不包含适销性和特定用途适用性的默示保证。详情请参阅 GNU Affero General Public License。
-> 如果你修改本程序并通过网络向公众提供服务（SaaS、Web、API等在线服务），你必须向该服务的使用者提供对应修改后的完整源代码。
-> 你应当随本程序一同收到 GNU Affero General Public License 的副本；如未收到，详见 <https://www.gnu.org/licenses/>。
+> 本程序依据 MIT License 发布：你可以自由使用、复制、修改、合并、发布、分发、再许可和/或销售本软件的副本，但须在副本中保留上述版权声明与本许可声明。
+> 本程序按「原样」提供，不提供任何明示或默示担保，包括但不限于适销性、特定用途适用性与非侵权担保。详情请参阅 LICENSE。
+> 完整许可全文见仓库根目录 LICENSE 文件。
