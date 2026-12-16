@@ -43,3 +43,7 @@ app_*.zip
 .idea/
 .DS_Store
 Thumbs.db
+
+# 本地场景截图与私钥副本（仅本地，不入库）
+docs/screenshots/current/
+*-secrets/
