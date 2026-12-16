@@ -2,6 +2,16 @@
 
 本文件记录 PasswordManageSystem 的显著变更（新增在前）。
 
+## [2026-12-16] 许可变更 · AGPL-3.0-or-later → MIT
+
+### Changed（变更）
+
+- 项目许可由 AGPL-3.0-or-later 变更为 MIT，本次及之后版本适用；历史提交与历史版本仍受原许可约束，未改写。
+- `LICENSE`：替换为 MIT 官方标准全文，仅保留版权行（Copyright (c) 2026 智维ITMSKY）。
+- `pyproject.toml`：`license` 由 `AGPL-3.0-or-later` 改为 `MIT`，`license-files` 继续指向 `LICENSE`。
+- `README.md`：许可徽章、目录说明、许可与信息章节及免责声明同步为 MIT，移除 AGPL 特有的网络服务源码义务段落。
+- 第三方依赖许可不受影响（BSD-3-Clause / MIT / Apache-2.0 / PSF / ZPL-2.1），项目未内联任何第三方源码。
+
 ## [2026-12-16] v0.3.16 · 发布镜像校验步骤修正
 
 ### Fixed（修复）
